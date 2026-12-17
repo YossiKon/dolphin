@@ -47,6 +47,21 @@
     }
   },
   "entity": {
+    "binary_sensor": {
+      "cloud_connection": {
+        "name": "חיבור לענן",
+        "state_attributes": {
+          "problem": {
+            "name": "בעיה",
+            "state": {
+              "cloud_unreachable": "אין גישה לענן של Dolphin",
+              "controller_offline": "הבקר לא עונה",
+              "unexpected_response": "תשובה לא צפויה"
+            }
+          }
+        }
+      }
+    },
     "sensor": {
       "current": {
         "name": "זרם"
@@ -73,11 +88,20 @@
       }
     },
     "switch": {
+      "fixed_schedule": {
+        "name": "תזמון טמפרטורה קבועה {name}"
+      },
+      "fixed_schedule_mode": {
+        "name": "תזמוני טמפרטורה קבועה"
+      },
       "fixed_temperature": {
         "name": "טמפרטורה קבועה"
       },
       "sabbath_mode": {
         "name": "מצב שבת"
+      },
+      "schedule": {
+        "name": "תזמון {name}"
       },
       "shower": {
         "name": "מקלחת אחת"
@@ -94,6 +118,9 @@
     "command_failed": {
       "message": "הענן של Dolphin לא קיבל את הפקודה: {error}"
     },
+    "controller_offline": {
+      "message": "הבקר של Dolphin לא עונה לענן של Dolphin. בדקו שיש לו חשמל וחיבור לרשת."
+    },
     "fixed_temperature_active": {
       "message": "מצב טמפרטורה קבועה פעיל. כבו אותו כדי לחמם לפי מספר מקלחות."
     },
@@ -103,8 +130,26 @@
     "invalid_shower_count": {
       "message": "לבקר אין הגדרה ל-{showers} מקלחות. המקסימום הוא {maximum}."
     },
+    "not_a_fixed_schedule": {
+      "message": "{entity} אינו תזמון טמפרטורה קבועה של Dolphin."
+    },
+    "not_a_heating_schedule": {
+      "message": "{entity} אינו תזמון חימום של Dolphin."
+    },
+    "not_a_schedule": {
+      "message": "{entity} אינו תזמון של Dolphin."
+    },
     "sabbath_mode_active": {
       "message": "מצב שבת פעיל. כבו אותו כדי לשלוט בדוד."
+    },
+    "schedule_target_required": {
+      "message": "יש לציין מספר מקלחות או טמפרטורה."
+    },
+    "schedule_two_targets": {
+      "message": "יש לציין מספר מקלחות או טמפרטורה, לא את שניהם."
+    },
+    "schedules_disabled": {
+      "message": "התזמונים כבויים. הפעילו אותם באפשרויות של האינטגרציה Dolphin."
     }
   },
   "options": {
@@ -112,11 +157,13 @@
       "init": {
         "data": {
           "scan_interval": "מרווח עדכון",
+          "schedules": "תזמונים (ניסיוני)",
           "showers_today": "חיישן מקלחות היום (ניסיוני)",
           "voltage": "מתח הרשת"
         },
         "data_description": {
           "scan_interval": "כל כמה זמן לבקש נתונים חדשים מהענן של Dolphin.",
+          "schedules": "מוסיף מתג לכל תזמון ששמור באפליקציית Dolphin, ופעולות ליצירה, שינוי ומחיקה של תזמונים. משתמש בממשק של אפליקציית Dolphin, שעלול להשתנות בלי הודעה.",
           "showers_today": "מוסיף חיישן שסופר את המקלחות של היום. הוא משתמש בממשק של אפליקציית Dolphin, שעלול להשתנות בלי הודעה.",
           "voltage": "בשימוש רק כשהבקר מדווח זרם בלי הספק. במקרה כזה ההספק והאנרגיה מחושבים לפי המתח הזה."
         },
@@ -124,7 +171,84 @@
       }
     }
   },
+  "selector": {
+    "day": {
+      "options": {
+        "fri": "יום שישי",
+        "mon": "יום שני",
+        "sat": "שבת",
+        "sun": "יום ראשון",
+        "thu": "יום חמישי",
+        "tue": "יום שלישי",
+        "wed": "יום רביעי"
+      }
+    }
+  },
   "services": {
+    "create_fixed_schedule": {
+      "description": "יוצר תזמון ששומר על טמפרטורת המים במהלך חלון זמן. יש להפעיל את התזמונים באפשרויות.",
+      "fields": {
+        "begin_time": {
+          "description": "מתי חלון הזמן מתחיל.",
+          "name": "שעת התחלה"
+        },
+        "days": {
+          "description": "הימים שבהם התזמון חוזר. בלי ימים הוא פועל פעם אחת.",
+          "name": "ימים"
+        },
+        "end_time": {
+          "description": "מתי חלון הזמן נגמר.",
+          "name": "שעת סיום"
+        },
+        "label": {
+          "description": "שם לתזמון.",
+          "name": "תווית"
+        },
+        "preheat": {
+          "description": "להגיע לטמפרטורה עד שעת ההתחלה במקום להתחיל לחמם בשעת ההתחלה.",
+          "name": "חימום מראש"
+        },
+        "temperature": {
+          "description": "הטמפרטורה שיש לשמור במהלך חלון הזמן.",
+          "name": "טמפרטורה"
+        },
+        "trigger_threshold": {
+          "description": "כמה המים יכולים להתקרר לפני חימום חוזר: 1 עד 20 מעלות מתחת לטמפרטורה, או 0 למקלחת אחת פחות.",
+          "name": "סף הפעלה"
+        }
+      },
+      "name": "יצירת תזמון טמפרטורה קבועה"
+    },
+    "create_schedule": {
+      "description": "יוצר תזמון שמחמם לפי מספר מקלחות, או לטמפרטורה, בשעה מסוימת. יש להפעיל את התזמונים באפשרויות.",
+      "fields": {
+        "days": {
+          "description": "הימים שבהם התזמון חוזר. בלי ימים הוא פועל פעם אחת.",
+          "name": "ימים"
+        },
+        "label": {
+          "description": "שם לתזמון.",
+          "name": "תווית"
+        },
+        "showers": {
+          "description": "לחמם לפי מספר המקלחות הזה. יש לציין את זה או טמפרטורה.",
+          "name": "מקלחות"
+        },
+        "temperature": {
+          "description": "לחמם לטמפרטורה הזו. יש לציין את זה או מספר מקלחות.",
+          "name": "טמפרטורה"
+        },
+        "time": {
+          "description": "השעה ביום של התזמון.",
+          "name": "שעה"
+        }
+      },
+      "name": "יצירת תזמון"
+    },
+    "delete_schedule": {
+      "description": "מוחק תזמון מהענן של Dolphin. אי אפשר לבטל את הפעולה.",
+      "name": "מחיקת תזמון"
+    },
     "heat_for_showers": {
       "description": "מחמם רק את כמות המים שנדרשת למספר מקלחות. לא עושה כלום אם המים כבר חמים מספיק.",
       "fields": {
@@ -134,6 +258,66 @@
         }
       },
       "name": "חימום לפי מספר מקלחות"
+    },
+    "update_fixed_schedule": {
+      "description": "משנה תזמון טמפרטורה קבועה. הגדרות שלא צוינו נשארות כמו שהן.",
+      "fields": {
+        "begin_time": {
+          "description": "מתי חלון הזמן מתחיל.",
+          "name": "שעת התחלה"
+        },
+        "days": {
+          "description": "הימים שבהם התזמון חוזר. בלי ימים הוא פועל פעם אחת.",
+          "name": "ימים"
+        },
+        "end_time": {
+          "description": "מתי חלון הזמן נגמר.",
+          "name": "שעת סיום"
+        },
+        "label": {
+          "description": "שם לתזמון.",
+          "name": "תווית"
+        },
+        "preheat": {
+          "description": "להגיע לטמפרטורה עד שעת ההתחלה במקום להתחיל לחמם בשעת ההתחלה.",
+          "name": "חימום מראש"
+        },
+        "temperature": {
+          "description": "הטמפרטורה שיש לשמור במהלך חלון הזמן.",
+          "name": "טמפרטורה"
+        },
+        "trigger_threshold": {
+          "description": "כמה המים יכולים להתקרר לפני חימום חוזר: 1 עד 20 מעלות מתחת לטמפרטורה, או 0 למקלחת אחת פחות.",
+          "name": "סף הפעלה"
+        }
+      },
+      "name": "שינוי תזמון טמפרטורה קבועה"
+    },
+    "update_schedule": {
+      "description": "משנה תזמון חימום. הגדרות שלא צוינו נשארות כמו שהן.",
+      "fields": {
+        "days": {
+          "description": "הימים שבהם התזמון חוזר. בלי ימים הוא פועל פעם אחת.",
+          "name": "ימים"
+        },
+        "label": {
+          "description": "שם לתזמון.",
+          "name": "תווית"
+        },
+        "showers": {
+          "description": "לחמם לפי מספר המקלחות הזה. יש לציין את זה או טמפרטורה.",
+          "name": "מקלחות"
+        },
+        "temperature": {
+          "description": "לחמם לטמפרטורה הזו. יש לציין את זה או מספר מקלחות.",
+          "name": "טמפרטורה"
+        },
+        "time": {
+          "description": "השעה ביום של התזמון.",
+          "name": "שעה"
+        }
+      },
+      "name": "שינוי תזמון"
     }
   }
 }

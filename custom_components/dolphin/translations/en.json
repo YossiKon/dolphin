@@ -47,6 +47,21 @@
     }
   },
   "entity": {
+    "binary_sensor": {
+      "cloud_connection": {
+        "name": "Cloud connection",
+        "state_attributes": {
+          "problem": {
+            "name": "Problem",
+            "state": {
+              "cloud_unreachable": "Dolphin cloud unreachable",
+              "controller_offline": "Controller does not answer",
+              "unexpected_response": "Unexpected response"
+            }
+          }
+        }
+      }
+    },
     "sensor": {
       "current": {
         "name": "Current"
@@ -73,11 +88,20 @@
       }
     },
     "switch": {
+      "fixed_schedule": {
+        "name": "Fixed temperature schedule {name}"
+      },
+      "fixed_schedule_mode": {
+        "name": "Fixed temperature schedules"
+      },
       "fixed_temperature": {
         "name": "Fixed temperature"
       },
       "sabbath_mode": {
         "name": "Sabbath mode"
+      },
+      "schedule": {
+        "name": "Schedule {name}"
       },
       "shower": {
         "name": "1 shower"
@@ -94,6 +118,9 @@
     "command_failed": {
       "message": "The Dolphin cloud did not accept the command: {error}"
     },
+    "controller_offline": {
+      "message": "The Dolphin controller does not answer the Dolphin cloud. Check that it has power and a network connection."
+    },
     "fixed_temperature_active": {
       "message": "Fixed temperature mode is active. Turn it off to heat for a number of showers."
     },
@@ -103,8 +130,26 @@
     "invalid_shower_count": {
       "message": "The controller has no setting for {showers} showers. The maximum is {maximum}."
     },
+    "not_a_fixed_schedule": {
+      "message": "{entity} is not a Dolphin fixed temperature schedule."
+    },
+    "not_a_heating_schedule": {
+      "message": "{entity} is not a Dolphin heating schedule."
+    },
+    "not_a_schedule": {
+      "message": "{entity} is not a Dolphin schedule."
+    },
     "sabbath_mode_active": {
       "message": "Sabbath mode is active. Turn it off to control the boiler."
+    },
+    "schedule_target_required": {
+      "message": "Give a number of showers or a temperature."
+    },
+    "schedule_two_targets": {
+      "message": "Give a number of showers or a temperature, not both."
+    },
+    "schedules_disabled": {
+      "message": "Schedules are turned off. Turn them on in the options of the Dolphin integration."
     }
   },
   "options": {
@@ -112,11 +157,13 @@
       "init": {
         "data": {
           "scan_interval": "Update interval",
+          "schedules": "Schedules (experimental)",
           "showers_today": "Showers today sensor (experimental)",
           "voltage": "Mains voltage"
         },
         "data_description": {
           "scan_interval": "How often the Dolphin cloud is asked for new data.",
+          "schedules": "Adds a switch for every schedule saved in the Dolphin app, and actions that create, change and delete schedules. It uses the interface of the Dolphin mobile app, which may change without notice.",
           "showers_today": "Adds a sensor that counts today's showers. It uses the interface of the Dolphin mobile app, which may change without notice.",
           "voltage": "Only used when the controller reports current but not power. Power and energy are then calculated with this voltage."
         },
@@ -124,7 +171,84 @@
       }
     }
   },
+  "selector": {
+    "day": {
+      "options": {
+        "fri": "Friday",
+        "mon": "Monday",
+        "sat": "Saturday",
+        "sun": "Sunday",
+        "thu": "Thursday",
+        "tue": "Tuesday",
+        "wed": "Wednesday"
+      }
+    }
+  },
   "services": {
+    "create_fixed_schedule": {
+      "description": "Creates a schedule that keeps the water at a temperature during a time window. Schedules have to be turned on in the options.",
+      "fields": {
+        "begin_time": {
+          "description": "When the time window starts.",
+          "name": "Begin time"
+        },
+        "days": {
+          "description": "The days on which the schedule repeats. Without days it runs one time.",
+          "name": "Days"
+        },
+        "end_time": {
+          "description": "When the time window ends.",
+          "name": "End time"
+        },
+        "label": {
+          "description": "A name for the schedule.",
+          "name": "Label"
+        },
+        "preheat": {
+          "description": "Reach the temperature by the begin time instead of starting to heat at the begin time.",
+          "name": "Preheat"
+        },
+        "temperature": {
+          "description": "The temperature to keep during the time window.",
+          "name": "Temperature"
+        },
+        "trigger_threshold": {
+          "description": "How far the water may cool before it is heated again: 1 to 20 degrees below the temperature, or 0 for one shower less.",
+          "name": "Trigger threshold"
+        }
+      },
+      "name": "Create fixed temperature schedule"
+    },
+    "create_schedule": {
+      "description": "Creates a schedule that heats for a number of showers, or to a temperature, at a time of day. Schedules have to be turned on in the options.",
+      "fields": {
+        "days": {
+          "description": "The days on which the schedule repeats. Without days it runs one time.",
+          "name": "Days"
+        },
+        "label": {
+          "description": "A name for the schedule.",
+          "name": "Label"
+        },
+        "showers": {
+          "description": "Heat for this number of showers. Give this or a temperature.",
+          "name": "Showers"
+        },
+        "temperature": {
+          "description": "Heat to this temperature. Give this or a number of showers.",
+          "name": "Temperature"
+        },
+        "time": {
+          "description": "The time of day of the schedule.",
+          "name": "Time"
+        }
+      },
+      "name": "Create schedule"
+    },
+    "delete_schedule": {
+      "description": "Deletes a schedule from the Dolphin cloud. This cannot be undone.",
+      "name": "Delete schedule"
+    },
     "heat_for_showers": {
       "description": "Heats just enough water for a number of showers. Does nothing when the water is already hot enough.",
       "fields": {
@@ -134,6 +258,66 @@
         }
       },
       "name": "Heat for showers"
+    },
+    "update_fixed_schedule": {
+      "description": "Changes a fixed temperature schedule. Settings that are left out stay as they are.",
+      "fields": {
+        "begin_time": {
+          "description": "When the time window starts.",
+          "name": "Begin time"
+        },
+        "days": {
+          "description": "The days on which the schedule repeats. Without days it runs one time.",
+          "name": "Days"
+        },
+        "end_time": {
+          "description": "When the time window ends.",
+          "name": "End time"
+        },
+        "label": {
+          "description": "A name for the schedule.",
+          "name": "Label"
+        },
+        "preheat": {
+          "description": "Reach the temperature by the begin time instead of starting to heat at the begin time.",
+          "name": "Preheat"
+        },
+        "temperature": {
+          "description": "The temperature to keep during the time window.",
+          "name": "Temperature"
+        },
+        "trigger_threshold": {
+          "description": "How far the water may cool before it is heated again: 1 to 20 degrees below the temperature, or 0 for one shower less.",
+          "name": "Trigger threshold"
+        }
+      },
+      "name": "Change fixed temperature schedule"
+    },
+    "update_schedule": {
+      "description": "Changes a heating schedule. Settings that are left out stay as they are.",
+      "fields": {
+        "days": {
+          "description": "The days on which the schedule repeats. Without days it runs one time.",
+          "name": "Days"
+        },
+        "label": {
+          "description": "A name for the schedule.",
+          "name": "Label"
+        },
+        "showers": {
+          "description": "Heat for this number of showers. Give this or a temperature.",
+          "name": "Showers"
+        },
+        "temperature": {
+          "description": "Heat to this temperature. Give this or a number of showers.",
+          "name": "Temperature"
+        },
+        "time": {
+          "description": "The time of day of the schedule.",
+          "name": "Time"
+        }
+      },
+      "name": "Change schedule"
     }
   }
 }
