@@ -166,7 +166,7 @@
         },
         "data_description": {
           "scan_interval": "How often the Dolphin cloud is asked for new data.",
-          "schedules": "Adds a switch for every schedule saved in the Dolphin app, and actions that create, change and delete schedules. It uses the interface of the Dolphin mobile app, which may change without notice.",
+          "schedules": "Adds a switch for every schedule saved in the Dolphin app, and actions that create, change and delete schedules. Also keeps the Sabbath mode switch in step with the app. It uses the interface of the Dolphin mobile app, which may change without notice.",
           "showers_today": "Adds a sensor that counts today's showers. It uses the interface of the Dolphin mobile app, which may change without notice.",
           "voltage": "Only used when the controller reports current but not power. Power and energy are then calculated with this voltage."
         },
