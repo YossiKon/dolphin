@@ -142,6 +142,9 @@
     "sabbath_mode_active": {
       "message": "מצב שבת פעיל. כבו אותו כדי לשלוט בדוד."
     },
+    "schedule_not_confirmed": {
+      "message": "התזמון שונה, אבל לא ניתן היה לקרוא אותו בחזרה. בדקו אותו באפליקציית Dolphin."
+    },
     "schedule_target_required": {
       "message": "יש לציין מספר מקלחות או טמפרטורה."
     },

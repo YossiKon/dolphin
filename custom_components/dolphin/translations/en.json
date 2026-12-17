@@ -142,6 +142,9 @@
     "sabbath_mode_active": {
       "message": "Sabbath mode is active. Turn it off to control the boiler."
     },
+    "schedule_not_confirmed": {
+      "message": "The schedule was changed, but it could not be read back. Check it in the Dolphin app."
+    },
     "schedule_target_required": {
       "message": "Give a number of showers or a temperature."
     },
