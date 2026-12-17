@@ -86,6 +86,11 @@ data:
   time: "06:45"
 ```
 
+The Dolphin cloud replaces a schedule when it is changed: the schedule gets a
+new ID and is enabled again. The integration hides that. The switch keeps its
+entity ID, so automations and dashboards keep working, and a schedule that was
+disabled is disabled again right after the change.
+
 `dolphin.create_fixed_schedule` and `dolphin.update_fixed_schedule` take
 `begin_time`, `end_time`, `temperature`, `days`, `trigger_threshold`, `preheat`
 and `label`. `dolphin.delete_schedule` deletes either kind.
