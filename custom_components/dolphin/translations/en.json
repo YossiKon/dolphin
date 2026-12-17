@@ -118,7 +118,7 @@
         "data_description": {
           "scan_interval": "How often the Dolphin cloud is asked for new data.",
           "showers_today": "Adds a sensor that counts today's showers. It uses the interface of the Dolphin mobile app, which may change without notice.",
-          "voltage": "The controller measures current only. Power and energy are calculated with this voltage."
+          "voltage": "Only used when the controller reports current but not power. Power and energy are then calculated with this voltage."
         },
         "title": "Dolphin options"
       }
