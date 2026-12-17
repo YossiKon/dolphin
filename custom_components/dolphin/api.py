@@ -1,0 +1,390 @@
+"""Client for the Dolphin Boiler cloud API.
+
+The module has no Home Assistant imports, so it can be tested and reused
+on its own.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from dataclasses import dataclass, field, replace
+from datetime import datetime
+import json
+import logging
+import math
+import re
+from typing import Any
+
+import aiohttp
+
+_LOGGER = logging.getLogger(__name__)
+
+API_HOST = "api.dolphinboiler.com"
+BASE_URL = f"https://{API_HOST}/HA/V1"
+APP_BASE_URL = f"https://{API_HOST}/V2"
+REQUEST_TIMEOUT = aiohttp.ClientTimeout(total=15)
+
+_AUTH_ERROR = re.compile(
+    r"auth|api.?key|secret.?key|password|credential|permission|login|token", re.I
+)
+_FAILED_BODIES = {"failed", "fail", "error", "unauthorized"}
+
+
+class DolphinError(Exception):
+    """Base error for the Dolphin API."""
+
+
+class DolphinConnectionError(DolphinError):
+    """The Dolphin cloud could not be reached."""
+
+
+class DolphinAuthError(DolphinError):
+    """The credentials were rejected."""
+
+
+class DolphinResponseError(DolphinError):
+    """The Dolphin cloud returned an unexpected or error response."""
+
+
+@dataclass(frozen=True, slots=True)
+class DolphinDevice:
+    """A Dolphin controller linked to the account."""
+
+    device_name: str
+    nickname: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class DolphinState:
+    """State of a Dolphin controller."""
+
+    power: bool = False
+    temperature: float | None = None
+    target_temperature: float | None = None
+    current: float | None = None
+    sabbath: bool = False
+    fixed_temperature: bool = False
+    shower_temperatures: dict[int, float] = field(default_factory=dict)
+
+    def showers_available(self) -> int | None:
+        """Return how many showers the current water temperature allows."""
+        if self.temperature is None or not self.shower_temperatures:
+            return None
+        return sum(
+            1 for temp in self.shower_temperatures.values() if temp <= self.temperature
+        )
+
+
+def _to_float(value: Any) -> float | None:
+    """Convert an API value to a float, or None when it is not a number."""
+    if isinstance(value, bool) or value is None:
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if math.isfinite(number) else None
+
+
+def as_number(value: float | None) -> float | int | None:
+    """Return whole numbers as int, so 38.0 is shown as 38."""
+    if value is not None and float(value).is_integer():
+        return int(value)
+    return value
+
+
+def _to_bool(value: Any) -> bool | None:
+    """Convert an API ON/OFF value to a bool, or None when unknown."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return value != 0
+    if isinstance(value, str):
+        text = value.strip().lower()
+        if text in ("on", "1", "true", "yes"):
+            return True
+        if text in ("off", "0", "false", "no"):
+            return False
+    return None
+
+
+def _parse_shower_temperatures(value: Any) -> dict[int, float] | None:
+    """Parse the list of water temperatures needed per number of showers."""
+    if not isinstance(value, list):
+        return None
+    result: dict[int, float] = {}
+    for position, item in enumerate(value, start=1):
+        if isinstance(item, dict):
+            drop = _to_float(item.get("drop"))
+            temp = _to_float(item.get("temp"))
+        else:
+            drop, temp = None, _to_float(item)
+        if temp is None or temp <= 0:
+            continue
+        index = int(drop) if drop is not None and drop >= 1 else position
+        result[index] = temp
+    return dict(sorted(result.items()))
+
+
+def parse_state(data: Any, previous: DolphinState | None = None) -> DolphinState:
+    """Build a state from a getMainScreenData response.
+
+    The cloud leaves fields out from time to time. Modes, the target and
+    the shower temperatures keep their previous value when missing; the
+    measured water temperature and heating current never do.
+    """
+    if not isinstance(data, dict):
+        raise DolphinResponseError("Device state is not a JSON object")
+    if not any(key in data for key in ("Power", "Temperature", "targetTemperature")):
+        raise DolphinResponseError("Device state has none of the expected fields")
+
+    state = previous or DolphinState()
+    changes: dict[str, Any] = {}
+
+    if (power := _to_bool(data.get("Power"))) is not None:
+        changes["power"] = power
+    if (sabbath := _to_bool(data.get("Shabbat"))) is not None:
+        changes["sabbath"] = sabbath
+    if (fixed := _to_bool(data.get("fixedTemperature"))) is not None:
+        changes["fixed_temperature"] = fixed
+
+    # No valid reading means unknown: a stale value would look like a real one.
+    temperature = _to_float(data.get("Temperature"))
+    changes["temperature"] = (
+        temperature if temperature is not None and temperature > 0 else None
+    )
+    if "targetTemperature" in data:
+        target = _to_float(data["targetTemperature"])
+        # The cloud reports 0 while the boiler is off; keep the last real target.
+        if target is not None and target > 0:
+            changes["target_temperature"] = target
+    # The cloud leaves the heating current out while the element is idle.
+    current = _to_float(data.get("Energy"))
+    changes["current"] = max(current, 0.0) if current is not None else 0.0
+    if (
+        showers := _parse_shower_temperatures(data.get("showerTemperature"))
+    ) is not None:
+        changes["shower_temperatures"] = showers
+
+    return replace(state, **changes)
+
+
+class DolphinClient:
+    """Talk to the Dolphin cloud."""
+
+    def __init__(
+        self,
+        session: aiohttp.ClientSession,
+        email: str,
+        password: str,
+        api_key: str | None = None,
+    ) -> None:
+        """Initialize the client."""
+        self._session = session
+        self._email = email
+        self._password = password
+        self._api_key = api_key
+        self._app_key: str | None = None
+        self._login_lock = asyncio.Lock()
+
+    @property
+    def email(self) -> str:
+        """Return the account e-mail address."""
+        return self._email
+
+    async def _post(self, url: str, data: Any) -> str:
+        """Send a POST request and return the response body."""
+        try:
+            async with self._session.post(
+                url, data=data, timeout=REQUEST_TIMEOUT
+            ) as response:
+                if response.status in (401, 403):
+                    raise DolphinAuthError(f"HTTP {response.status}")
+                if response.status >= 400:
+                    raise DolphinResponseError(f"HTTP {response.status}")
+                return await response.text(encoding="utf-8", errors="replace")
+        except TimeoutError as err:
+            raise DolphinConnectionError(
+                "Timeout talking to the Dolphin cloud"
+            ) from err
+        except aiohttp.ClientError as err:
+            raise DolphinConnectionError(
+                f"Error talking to the Dolphin cloud: {type(err).__name__}"
+            ) from err
+
+    @staticmethod
+    def _decode(body: str) -> Any:
+        """Decode a response body and raise on an error response."""
+        text = body.strip()
+        if text.lower() in _FAILED_BODIES:
+            raise DolphinAuthError("Request was refused")
+        try:
+            payload = json.loads(text)
+        except ValueError:
+            return text
+        if isinstance(payload, dict):
+            error = payload.get("Error") or payload.get("error")
+            if error:
+                message = str(error)[:200]
+                if _AUTH_ERROR.search(message):
+                    raise DolphinAuthError(message)
+                raise DolphinResponseError(message)
+        return payload
+
+    async def login(self) -> str:
+        """Exchange the e-mail and password for an API key."""
+        body = await self._post(
+            f"{BASE_URL}/getAPIkey.php",
+            {"email": self._email, "password": self._password},
+        )
+        key = body.strip().strip('"')
+        if not key or key.lower() in _FAILED_BODIES or len(key) > 512:
+            raise DolphinAuthError("Invalid e-mail or password")
+        if key.startswith(("{", "[", "<")):
+            # An error object or an HTML page, never an API key.
+            self._decode(body)
+            raise DolphinResponseError("Unexpected response to the login request")
+        self._api_key = key
+        return key
+
+    async def _ensure_key(self) -> str:
+        """Return the API key, logging in when there is none yet."""
+        if self._api_key is None:
+            async with self._login_lock:
+                if self._api_key is None:
+                    await self.login()
+        if self._api_key is None:  # pragma: no cover
+            raise DolphinAuthError("No API key")
+        return self._api_key
+
+    async def _call(self, endpoint: str, fields: dict[str, Any] | None = None) -> Any:
+        """Call an endpoint that needs the API key.
+
+        When the key is refused the client logs in again once. If the fresh
+        key is refused as well the problem is not the credentials.
+        """
+        for attempt in (1, 2):
+            key = await self._ensure_key()
+            body = await self._post(
+                f"{BASE_URL}/{endpoint}",
+                {**(fields or {}), "email": self._email, "API_Key": key},
+            )
+            try:
+                return self._decode(body)
+            except DolphinAuthError as err:
+                if attempt == 2:
+                    raise DolphinResponseError(
+                        f"{endpoint} was refused with a fresh API key"
+                    ) from err
+                _LOGGER.debug("API key refused by %s, logging in again", endpoint)
+                async with self._login_lock:
+                    if self._api_key == key:
+                        self._api_key = None
+                        await self.login()
+        raise DolphinResponseError(endpoint)  # pragma: no cover
+
+    async def get_devices(self) -> list[DolphinDevice]:
+        """Return the controllers linked to the account."""
+        payload = await self._call("getDevices.php")
+        if not isinstance(payload, list):
+            raise DolphinResponseError("Device list is not a JSON array")
+        devices: list[DolphinDevice] = []
+        for item in payload:
+            if not isinstance(item, dict) or not item.get("deviceName"):
+                continue
+            nickname = item.get("nickname")
+            devices.append(
+                DolphinDevice(
+                    device_name=str(item["deviceName"]),
+                    nickname=str(nickname).strip() or None if nickname else None,
+                )
+            )
+        return devices
+
+    async def get_state_raw(self, device_name: str) -> dict[str, Any]:
+        """Return the raw state of a controller."""
+        payload = await self._call("getMainScreenData.php", {"deviceName": device_name})
+        if not isinstance(payload, dict):
+            raise DolphinResponseError("Device state is not a JSON object")
+        return payload
+
+    async def has_energy_meter(self, device_name: str) -> bool:
+        """Return whether the controller measures the heating current."""
+        payload = await self._call("isEnergyMeter.php", {"deviceName": device_name})
+        if isinstance(payload, dict):
+            payload = payload.get("isEnergyMeter")
+        return _to_bool(payload) is True
+
+    async def turn_on(self, device_name: str, temperature: float) -> None:
+        """Heat the water to a temperature, then switch off."""
+        await self._call(
+            "turnOnManually.php",
+            {"deviceName": device_name, "temperature": str(round(temperature))},
+        )
+
+    async def turn_off(self, device_name: str) -> None:
+        """Stop heating."""
+        await self._call("turnOffManually.php", {"deviceName": device_name})
+
+    async def set_sabbath(self, device_name: str, enabled: bool) -> None:
+        """Switch Sabbath mode on or off."""
+        endpoint = "enableShabbat.php" if enabled else "disableShabbat.php"
+        await self._call(endpoint, {"deviceName": device_name})
+
+    async def set_fixed_temperature(self, device_name: str, temperature: float) -> None:
+        """Keep the water at a fixed temperature."""
+        await self._call(
+            "setFixedTemperature.php",
+            {"deviceName": device_name, "temperature": str(round(temperature))},
+        )
+
+    async def turn_off_fixed_temperature(self, device_name: str) -> None:
+        """Stop keeping the water at a fixed temperature."""
+        await self._call("turnOffFixedTemperature.php", {"deviceName": device_name})
+
+    # --- Mobile app API (V2), used only for the optional showers counter ---
+
+    async def _app_login(self) -> str:
+        """Log in to the mobile app API."""
+        form = aiohttp.FormData(default_to_multipart=True)
+        form.add_field("email", self._email)
+        form.add_field("password", self._password)
+        payload = self._decode(
+            await self._post(f"{APP_BASE_URL}/getSecretKey.php", form)
+        )
+        token = payload.get("access_token") if isinstance(payload, dict) else None
+        if not token or not isinstance(token, str):
+            raise DolphinAuthError("The app API returned no access token")
+        self._app_key = token
+        return token
+
+    async def get_showers_count(
+        self, device_name: str, start: datetime, end: datetime
+    ) -> int:
+        """Return how many showers were taken between two local times."""
+        for attempt in (1, 2):
+            key = self._app_key or await self._app_login()
+            form = aiohttp.FormData(default_to_multipart=True)
+            form.add_field("deviceName", device_name)
+            form.add_field("startDateTime", start.strftime("%Y-%m-%dT%H:%M:%S.000Z"))
+            form.add_field("endDateTime", end.strftime("%Y-%m-%dT%H:%M:%S.000Z"))
+            form.add_field("email", self._email)
+            form.add_field("secretKey", key)
+            try:
+                payload = self._decode(
+                    await self._post(f"{APP_BASE_URL}/getAmountOfShowers.php", form)
+                )
+            except DolphinAuthError:
+                self._app_key = None
+                if attempt == 2:
+                    raise
+                continue
+            count = (
+                _to_float(payload.get("totalShowers"))
+                if isinstance(payload, dict)
+                else None
+            )
+            if count is None or count < 0:
+                raise DolphinResponseError("No shower count in the response")
+            return int(count)
+        raise DolphinResponseError("getAmountOfShowers.php")  # pragma: no cover

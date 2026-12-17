@@ -1,10 +1,12 @@
 {
   "domain": "dolphin",
-  "name": "dolphin",
+  "name": "Dolphin",
+  "codeowners": ["@YossiKon"],
   "config_flow": true,
-  "documentation": "https://github.com/0xAlon/dolphin",
-  "issue_tracker": "https://github.com/0xAlon/dolphin",
-  "codeowners": ["@0xAlon"],
-  "version": "1.0.2",
-  "iot_class": "cloud_polling"
+  "documentation": "https://github.com/YossiKon/dolphin",
+  "integration_type": "hub",
+  "iot_class": "cloud_polling",
+  "issue_tracker": "https://github.com/YossiKon/dolphin/issues",
+  "requirements": [],
+  "version": "2.0.0"
 }

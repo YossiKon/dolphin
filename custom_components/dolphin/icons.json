@@ -1,0 +1,42 @@
+{
+  "entity": {
+    "climate": {
+      "boiler": {
+        "default": "mdi:water-boiler",
+        "state": {
+          "off": "mdi:water-boiler-off"
+        }
+      }
+    },
+    "sensor": {
+      "showers_available": {
+        "default": "mdi:shower-head"
+      },
+      "showers_today": {
+        "default": "mdi:counter"
+      },
+      "time_to_target": {
+        "default": "mdi:timer-sand"
+      }
+    },
+    "switch": {
+      "fixed_temperature": {
+        "default": "mdi:thermometer-lines"
+      },
+      "sabbath_mode": {
+        "default": "mdi:star-david"
+      },
+      "shower": {
+        "default": "mdi:shower"
+      },
+      "showers": {
+        "default": "mdi:shower"
+      }
+    }
+  },
+  "services": {
+    "heat_for_showers": {
+      "service": "mdi:shower-head"
+    }
+  }
+}
