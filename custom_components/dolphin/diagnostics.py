@@ -50,6 +50,10 @@ async def async_get_config_entry_diagnostics(
                 "state": asdict(state) if state else None,
                 "raw_response": _redact(coordinator.raw.get(name)),
                 "showers_today": coordinator.showers_today.get(name),
+                "problem": coordinator.problems.get(name),
+                "schedules": len(coordinator.schedules.get(name, {})),
+                "fixed_schedules": len(coordinator.fixed_schedules.get(name, {})),
+                "fixed_schedule_mode": coordinator.fixed_schedule_mode.get(name),
             }
         )
     return {
@@ -59,5 +63,6 @@ async def async_get_config_entry_diagnostics(
             "options": dict(entry.options),
         },
         "last_update_success": coordinator.last_update_success,
+        "schedules_enabled": coordinator.app is not None,
         "devices": devices,
     }

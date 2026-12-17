@@ -9,7 +9,7 @@ from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import slugify
 
-from .api import DolphinAuthError, DolphinError, DolphinState
+from .api import DolphinAuthError, DolphinError, DolphinOfflineError, DolphinState
 from .const import DEFAULT_DEVICE_NAME, DOMAIN, MANUFACTURER
 from .coordinator import DolphinCoordinator
 
@@ -64,14 +64,30 @@ class DolphinEntity(CoordinatorEntity[DolphinCoordinator]):
                 translation_domain=DOMAIN, translation_key="fixed_temperature_active"
             )
 
-    async def _async_send(self, command: Awaitable[None]) -> None:
-        """Send a command and turn API errors into Home Assistant errors."""
+    async def _async_send(
+        self, command: Awaitable[None], *, reauth: bool = True
+    ) -> None:
+        """Send a command and turn API errors into Home Assistant errors.
+
+        A refused password asks the user for a new one, except for commands
+        to the app interface: the password it refuses may well be right.
+        """
         try:
             await command
         except DolphinAuthError as err:
+            if not reauth:
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN,
+                    translation_key="command_failed",
+                    translation_placeholders={"error": str(err)},
+                ) from err
             self.coordinator.config_entry.async_start_reauth(self.hass)
             raise HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="invalid_auth"
+            ) from err
+        except DolphinOfflineError as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="controller_offline"
             ) from err
         except DolphinError as err:
             raise HomeAssistantError(

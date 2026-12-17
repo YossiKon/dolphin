@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import time
 from typing import Any
 
 from homeassistant.components.climate import (
@@ -16,9 +17,11 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
+from .api import DolphinAppClient
 from .const import DOMAIN, HEATING_CURRENT_THRESHOLD, MAX_TEMP, MIN_TEMP
 from .coordinator import DolphinConfigEntry, DolphinCoordinator
 from .entity import DolphinEntity
+from .schedule import schedule_quantity
 
 PARALLEL_UPDATES = 1
 
@@ -135,6 +138,70 @@ class DolphinClimate(DolphinEntity, ClimateEntity):
                 },
             )
         await self._async_heat_to(temperatures[showers], stop_when_reached=False)
+
+    def _schedules_app(self) -> DolphinAppClient:
+        """Return the schedule client, or explain that schedules are off."""
+        if (app := self.coordinator.app) is None:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="schedules_disabled"
+            )
+        return app
+
+    async def async_create_schedule(
+        self,
+        *,
+        time: time,
+        days: list[str] | None = None,
+        showers: int | None = None,
+        temperature: int | None = None,
+        label: str = "",
+    ) -> None:
+        """Create a heating schedule. Without days it runs one time."""
+        app = self._schedules_app()
+        quantity = schedule_quantity(showers, temperature)
+        if quantity is None:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="schedule_target_required"
+            )
+        await self._async_send(
+            app.save_schedule(
+                self._device_name,
+                time=time.strftime("%H:%M"),
+                days=days or [],
+                quantity=quantity,
+                label=label,
+            ),
+            reauth=False,
+        )
+        await self.coordinator.async_refresh_schedules(self._device_name)
+
+    async def async_create_fixed_schedule(
+        self,
+        *,
+        begin_time: time,
+        end_time: time,
+        temperature: int,
+        days: list[str] | None = None,
+        trigger_threshold: int = 0,
+        preheat: bool = True,
+        label: str = "",
+    ) -> None:
+        """Create a fixed temperature schedule. Without days it runs one time."""
+        app = self._schedules_app()
+        await self._async_send(
+            app.save_fixed_schedule(
+                self._device_name,
+                begin_time=begin_time.strftime("%H:%M"),
+                end_time=end_time.strftime("%H:%M"),
+                days=days or [],
+                temperature=temperature,
+                trigger_threshold=trigger_threshold,
+                preheat=preheat,
+                label=label,
+            ),
+            reauth=False,
+        )
+        await self.coordinator.async_refresh_schedules(self._device_name)
 
     async def _async_heat_to(
         self, temperature: float, *, stop_when_reached: bool = True

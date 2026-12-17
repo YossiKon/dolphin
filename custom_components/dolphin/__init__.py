@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import re
+from typing import Any
 
 import voluptuous as vol
 
 from homeassistant.components.climate import DOMAIN as CLIMATE_DOMAIN
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
 from homeassistant.const import CONF_EMAIL, CONF_PASSWORD
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import HomeAssistant, ServiceCall, callback
+from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers.entity import Entity
 from homeassistant.helpers import (
     config_validation as cv,
     entity_registry as er,
@@ -17,17 +21,42 @@ from homeassistant.helpers import (
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.util import slugify
 
+from .api import DAYS
 from .const import (
+    ATTR_BEGIN_TIME,
+    ATTR_DAYS,
+    ATTR_END_TIME,
+    ATTR_LABEL,
+    ATTR_PREHEAT,
     ATTR_SHOWERS,
+    ATTR_TEMPERATURE,
+    ATTR_TIME,
+    ATTR_TRIGGER_THRESHOLD,
     DOMAIN,
     LEGACY_CONF_PASSWORD,
     LEGACY_CONF_USERNAME,
     LOGGER,
+    MAX_LABEL_LENGTH,
+    MAX_SCHEDULE_SHOWERS,
     MAX_SHOWERS,
+    MAX_TEMP,
+    MAX_TRIGGER_THRESHOLD,
+    MIN_SCHEDULE_TEMP,
+    MIN_TEMP,
     PLATFORMS,
+    SERVICE_CREATE_FIXED_SCHEDULE,
+    SERVICE_CREATE_SCHEDULE,
+    SERVICE_DELETE_SCHEDULE,
     SERVICE_HEAT_FOR_SHOWERS,
+    SERVICE_UPDATE_FIXED_SCHEDULE,
+    SERVICE_UPDATE_SCHEDULE,
 )
 from .coordinator import DolphinConfigEntry, DolphinCoordinator
+from .schedule import (
+    DolphinFixedScheduleSwitch,
+    DolphinScheduleSwitch,
+    DolphinScheduleSwitchBase,
+)
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
@@ -43,8 +72,145 @@ _LEGACY_KEYS = {
 }
 
 
+def _day(value: Any) -> str:
+    """Validate a day of the week, written like "sun" or "Sun"."""
+    day = str(value).strip().lower()
+    if day.capitalize() not in DAYS:
+        raise vol.Invalid(f"Not a day of the week: {value}")
+    return day
+
+
+_DAYS = vol.All(cv.ensure_list, [_day])
+_LABEL = vol.All(cv.string, vol.Length(max=MAX_LABEL_LENGTH))
+_SCHEDULE_SHOWERS = vol.All(vol.Coerce(int), vol.Range(min=1, max=MAX_SCHEDULE_SHOWERS))
+_SCHEDULE_TEMPERATURE = vol.All(
+    vol.Coerce(int), vol.Range(min=MIN_SCHEDULE_TEMP, max=MAX_TEMP)
+)
+_FIXED_TEMPERATURE = vol.All(vol.Coerce(int), vol.Range(min=MIN_TEMP, max=MAX_TEMP))
+_TRIGGER_THRESHOLD = vol.All(
+    vol.Coerce(int), vol.Range(min=0, max=MAX_TRIGGER_THRESHOLD)
+)
+
+_SCHEDULE_FIELDS = (ATTR_TIME, ATTR_DAYS, ATTR_SHOWERS, ATTR_TEMPERATURE, ATTR_LABEL)
+_FIXED_SCHEDULE_FIELDS = (
+    ATTR_BEGIN_TIME,
+    ATTR_END_TIME,
+    ATTR_DAYS,
+    ATTR_TEMPERATURE,
+    ATTR_TRIGGER_THRESHOLD,
+    ATTR_PREHEAT,
+    ATTR_LABEL,
+)
+
+
+def _not_a_schedule(entity: Entity, key: str) -> ServiceValidationError:
+    return ServiceValidationError(
+        translation_domain=DOMAIN,
+        translation_key=key,
+        translation_placeholders={"entity": entity.entity_id},
+    )
+
+
+async def _async_update_schedule(entity: Entity, call: ServiceCall) -> None:
+    """Change a heating schedule."""
+    if not isinstance(entity, DolphinScheduleSwitch):
+        raise _not_a_schedule(entity, "not_a_heating_schedule")
+    await entity.async_update_schedule(
+        **{key: call.data[key] for key in _SCHEDULE_FIELDS if key in call.data}
+    )
+
+
+async def _async_update_fixed_schedule(entity: Entity, call: ServiceCall) -> None:
+    """Change a fixed temperature schedule."""
+    if not isinstance(entity, DolphinFixedScheduleSwitch):
+        raise _not_a_schedule(entity, "not_a_fixed_schedule")
+    await entity.async_update_fixed_schedule(
+        **{key: call.data[key] for key in _FIXED_SCHEDULE_FIELDS if key in call.data}
+    )
+
+
+async def _async_delete_schedule(entity: Entity, call: ServiceCall) -> None:
+    """Delete a schedule of either kind."""
+    if not isinstance(entity, DolphinScheduleSwitchBase):
+        raise _not_a_schedule(entity, "not_a_schedule")
+    await entity.async_delete_schedule()
+
+
+def _async_register_schedule_services(hass: HomeAssistant) -> None:
+    """Register the services that create, change and delete schedules."""
+    service.async_register_platform_entity_service(
+        hass,
+        DOMAIN,
+        SERVICE_CREATE_SCHEDULE,
+        entity_domain=CLIMATE_DOMAIN,
+        schema={
+            vol.Required(ATTR_TIME): cv.time,
+            vol.Optional(ATTR_DAYS): _DAYS,
+            vol.Optional(ATTR_SHOWERS): _SCHEDULE_SHOWERS,
+            vol.Optional(ATTR_TEMPERATURE): _SCHEDULE_TEMPERATURE,
+            vol.Optional(ATTR_LABEL): _LABEL,
+        },
+        func="async_create_schedule",
+    )
+    service.async_register_platform_entity_service(
+        hass,
+        DOMAIN,
+        SERVICE_UPDATE_SCHEDULE,
+        entity_domain=SWITCH_DOMAIN,
+        schema={
+            vol.Optional(ATTR_TIME): cv.time,
+            vol.Optional(ATTR_DAYS): _DAYS,
+            vol.Optional(ATTR_SHOWERS): _SCHEDULE_SHOWERS,
+            vol.Optional(ATTR_TEMPERATURE): _SCHEDULE_TEMPERATURE,
+            vol.Optional(ATTR_LABEL): _LABEL,
+        },
+        func=_async_update_schedule,
+    )
+    service.async_register_platform_entity_service(
+        hass,
+        DOMAIN,
+        SERVICE_CREATE_FIXED_SCHEDULE,
+        entity_domain=CLIMATE_DOMAIN,
+        schema={
+            vol.Required(ATTR_BEGIN_TIME): cv.time,
+            vol.Required(ATTR_END_TIME): cv.time,
+            vol.Required(ATTR_TEMPERATURE): _FIXED_TEMPERATURE,
+            vol.Optional(ATTR_DAYS): _DAYS,
+            vol.Optional(ATTR_TRIGGER_THRESHOLD): _TRIGGER_THRESHOLD,
+            vol.Optional(ATTR_PREHEAT): cv.boolean,
+            vol.Optional(ATTR_LABEL): _LABEL,
+        },
+        func="async_create_fixed_schedule",
+    )
+    service.async_register_platform_entity_service(
+        hass,
+        DOMAIN,
+        SERVICE_UPDATE_FIXED_SCHEDULE,
+        entity_domain=SWITCH_DOMAIN,
+        schema={
+            vol.Optional(ATTR_BEGIN_TIME): cv.time,
+            vol.Optional(ATTR_END_TIME): cv.time,
+            vol.Optional(ATTR_TEMPERATURE): _FIXED_TEMPERATURE,
+            vol.Optional(ATTR_DAYS): _DAYS,
+            vol.Optional(ATTR_TRIGGER_THRESHOLD): _TRIGGER_THRESHOLD,
+            vol.Optional(ATTR_PREHEAT): cv.boolean,
+            vol.Optional(ATTR_LABEL): _LABEL,
+        },
+        func=_async_update_fixed_schedule,
+    )
+    service.async_register_platform_entity_service(
+        hass,
+        DOMAIN,
+        SERVICE_DELETE_SCHEDULE,
+        entity_domain=SWITCH_DOMAIN,
+        schema=None,
+        func=_async_delete_schedule,
+    )
+
+
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Set up the Dolphin integration."""
+    _async_register_schedule_services(hass)
     service.async_register_platform_entity_service(
         hass,
         DOMAIN,

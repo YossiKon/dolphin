@@ -15,6 +15,7 @@ from .api import as_number
 from .const import MAX_SHOWERS, MIN_TEMP
 from .coordinator import DolphinConfigEntry, DolphinCoordinator
 from .entity import DolphinEntity
+from .schedule import async_setup_schedule_switches
 
 PARALLEL_UPDATES = 1
 
@@ -61,6 +62,8 @@ async def async_setup_entry(
 
     _async_add_shower_switches()
     entry.async_on_unload(coordinator.async_add_listener(_async_add_shower_switches))
+
+    async_setup_schedule_switches(hass, entry, async_add_entities)
 
 
 class DolphinSabbathSwitch(DolphinEntity, SwitchEntity):

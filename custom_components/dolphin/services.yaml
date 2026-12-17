@@ -12,3 +12,207 @@ heat_for_showers:
           min: 1
           max: 10
           mode: box
+
+create_schedule:
+  target:
+    entity:
+      integration: dolphin
+      domain: climate
+  fields:
+    time:
+      required: true
+      example: "06:30:00"
+      selector:
+        time:
+    days:
+      example: "[sun, tue, thu]"
+      selector:
+        select:
+          multiple: true
+          translation_key: day
+          options:
+            - sun
+            - mon
+            - tue
+            - wed
+            - thu
+            - fri
+            - sat
+    showers:
+      example: 2
+      selector:
+        number:
+          min: 1
+          max: 6
+          mode: box
+    temperature:
+      example: 50
+      selector:
+        number:
+          min: 37
+          max: 71
+          mode: box
+          unit_of_measurement: "°C"
+    label:
+      example: Morning
+      selector:
+        text:
+
+update_schedule:
+  target:
+    entity:
+      integration: dolphin
+      domain: switch
+  fields:
+    time:
+      example: "06:30:00"
+      selector:
+        time:
+    days:
+      example: "[sun, tue, thu]"
+      selector:
+        select:
+          multiple: true
+          translation_key: day
+          options:
+            - sun
+            - mon
+            - tue
+            - wed
+            - thu
+            - fri
+            - sat
+    showers:
+      example: 2
+      selector:
+        number:
+          min: 1
+          max: 6
+          mode: box
+    temperature:
+      example: 50
+      selector:
+        number:
+          min: 37
+          max: 71
+          mode: box
+          unit_of_measurement: "°C"
+    label:
+      example: Morning
+      selector:
+        text:
+
+create_fixed_schedule:
+  target:
+    entity:
+      integration: dolphin
+      domain: climate
+  fields:
+    begin_time:
+      required: true
+      example: "17:00:00"
+      selector:
+        time:
+    end_time:
+      required: true
+      example: "21:00:00"
+      selector:
+        time:
+    temperature:
+      required: true
+      example: 45
+      selector:
+        number:
+          min: 20
+          max: 71
+          mode: box
+          unit_of_measurement: "°C"
+    days:
+      example: "[sun, tue, thu]"
+      selector:
+        select:
+          multiple: true
+          translation_key: day
+          options:
+            - sun
+            - mon
+            - tue
+            - wed
+            - thu
+            - fri
+            - sat
+    trigger_threshold:
+      example: 5
+      selector:
+        number:
+          min: 0
+          max: 20
+          mode: box
+          unit_of_measurement: "°C"
+    preheat:
+      example: true
+      selector:
+        boolean:
+    label:
+      example: Morning
+      selector:
+        text:
+
+update_fixed_schedule:
+  target:
+    entity:
+      integration: dolphin
+      domain: switch
+  fields:
+    begin_time:
+      example: "17:00:00"
+      selector:
+        time:
+    end_time:
+      example: "21:00:00"
+      selector:
+        time:
+    temperature:
+      example: 45
+      selector:
+        number:
+          min: 20
+          max: 71
+          mode: box
+          unit_of_measurement: "°C"
+    days:
+      example: "[sun, tue, thu]"
+      selector:
+        select:
+          multiple: true
+          translation_key: day
+          options:
+            - sun
+            - mon
+            - tue
+            - wed
+            - thu
+            - fri
+            - sat
+    trigger_threshold:
+      example: 5
+      selector:
+        number:
+          min: 0
+          max: 20
+          mode: box
+          unit_of_measurement: "°C"
+    preheat:
+      example: true
+      selector:
+        boolean:
+    label:
+      example: Morning
+      selector:
+        text:
+
+delete_schedule:
+  target:
+    entity:
+      integration: dolphin
+      domain: switch

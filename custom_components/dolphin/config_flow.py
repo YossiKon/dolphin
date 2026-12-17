@@ -33,9 +33,11 @@ from .api import (
 )
 from .const import (
     CONF_SCAN_INTERVAL,
+    CONF_SCHEDULES,
     CONF_SHOWERS_TODAY,
     CONF_VOLTAGE,
     DEFAULT_SCAN_INTERVAL,
+    DEFAULT_SCHEDULES,
     DEFAULT_SHOWERS_TODAY,
     DEFAULT_VOLTAGE,
     DOMAIN,
@@ -83,6 +85,7 @@ OPTIONS_SCHEMA = vol.Schema(
         vol.Required(
             CONF_SHOWERS_TODAY, default=DEFAULT_SHOWERS_TODAY
         ): BooleanSelector(),
+        vol.Required(CONF_SCHEDULES, default=DEFAULT_SCHEDULES): BooleanSelector(),
     }
 )
 
@@ -207,6 +210,7 @@ class DolphinOptionsFlow(OptionsFlowWithReload):
                     CONF_VOLTAGE: int(user_input[CONF_VOLTAGE]),
                     CONF_SCAN_INTERVAL: int(user_input[CONF_SCAN_INTERVAL]),
                     CONF_SHOWERS_TODAY: bool(user_input[CONF_SHOWERS_TODAY]),
+                    CONF_SCHEDULES: bool(user_input[CONF_SCHEDULES]),
                 }
             )
         return self.async_show_form(

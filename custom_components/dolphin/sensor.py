@@ -60,12 +60,11 @@ async def async_setup_entry(
         entities.append(DolphinWaterTemperatureSensor(coordinator, device_name))
         entities.append(DolphinShowersAvailableSensor(coordinator, device_name))
         entities.append(DolphinTimeToTargetSensor(coordinator, device_name))
-        state = coordinator.data[device_name]
+        state = (coordinator.data or {}).get(device_name)
         # Current, power and energy come with Dolphin Plus (an energy meter).
-        if (
-            device_name in coordinator.energy_meters
-            or state.power_w is not None
-            or state.total_energy_wh is not None
+        if device_name in coordinator.energy_meters or (
+            state is not None
+            and (state.power_w is not None or state.total_energy_wh is not None)
         ):
             entities.append(DolphinCurrentSensor(coordinator, device_name))
             entities.append(DolphinPowerSensor(coordinator, device_name, voltage))

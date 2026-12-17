@@ -1,5 +1,13 @@
 {
   "entity": {
+    "binary_sensor": {
+      "cloud_connection": {
+        "default": "mdi:cloud-check-variant",
+        "state": {
+          "off": "mdi:cloud-off-outline"
+        }
+      }
+    },
     "climate": {
       "boiler": {
         "default": "mdi:water-boiler",
@@ -20,11 +28,26 @@
       }
     },
     "switch": {
+      "fixed_schedule": {
+        "default": "mdi:calendar-range",
+        "state": {
+          "off": "mdi:calendar-remove"
+        }
+      },
+      "fixed_schedule_mode": {
+        "default": "mdi:calendar-sync"
+      },
       "fixed_temperature": {
         "default": "mdi:thermometer-lines"
       },
       "sabbath_mode": {
         "default": "mdi:star-david"
+      },
+      "schedule": {
+        "default": "mdi:calendar-clock",
+        "state": {
+          "off": "mdi:calendar-remove"
+        }
       },
       "shower": {
         "default": "mdi:shower"
@@ -35,8 +58,23 @@
     }
   },
   "services": {
+    "create_fixed_schedule": {
+      "service": "mdi:calendar-plus"
+    },
+    "create_schedule": {
+      "service": "mdi:calendar-plus"
+    },
+    "delete_schedule": {
+      "service": "mdi:calendar-remove"
+    },
     "heat_for_showers": {
       "service": "mdi:shower-head"
+    },
+    "update_fixed_schedule": {
+      "service": "mdi:calendar-edit"
+    },
+    "update_schedule": {
+      "service": "mdi:calendar-edit"
     }
   }
 }

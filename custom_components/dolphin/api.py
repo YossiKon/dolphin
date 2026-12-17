@@ -22,12 +22,18 @@ _LOGGER = logging.getLogger(__name__)
 API_HOST = "api.dolphinboiler.com"
 BASE_URL = f"https://{API_HOST}/HA/V1"
 APP_BASE_URL = f"https://{API_HOST}/V2"
+# The Dolphin mobile app's own interface, used for schedules. It was worked
+# out by Eliyah Weinberg in https://github.com/eliyahweinberg/Dolphin-Boiler.
+NATIVE_BASE_URL = f"https://{API_HOST}/API"
 REQUEST_TIMEOUT = aiohttp.ClientTimeout(total=15)
 
 _AUTH_ERROR = re.compile(
     r"auth|api.?key|secret.?key|password|credential|permission|login|token", re.I
 )
 _CLOCK_TIME = re.compile(r"([01]?\d|2[0-3]):[0-5]\d")
+# "wifi_timeout" and "cell_timeout" are what the cloud answers when it cannot
+# reach a controller over Wi-Fi or over its cellular link.
+_OFFLINE_ERROR = re.compile(r"timeout|offline|unreachable|disconnect", re.I)
 _FAILED_BODIES = {"failed", "fail", "error", "unauthorized"}
 
 
@@ -45,6 +51,14 @@ class DolphinAuthError(DolphinError):
 
 class DolphinResponseError(DolphinError):
     """The Dolphin cloud returned an unexpected or error response."""
+
+
+class DolphinOfflineError(DolphinResponseError):
+    """The cloud is up but the controller does not answer it."""
+
+
+class DolphinEmptyResponseError(DolphinResponseError):
+    """The cloud answered with nothing at all."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -195,6 +209,23 @@ def parse_state(data: Any, previous: DolphinState | None = None) -> DolphinState
     return replace(state, **changes)
 
 
+async def _http_post(session: aiohttp.ClientSession, url: str, data: Any) -> str:
+    """Send a POST request and return the response body."""
+    try:
+        async with session.post(url, data=data, timeout=REQUEST_TIMEOUT) as response:
+            if response.status in (401, 403):
+                raise DolphinAuthError(f"HTTP {response.status}")
+            if response.status >= 400:
+                raise DolphinResponseError(f"HTTP {response.status}")
+            return await response.text(encoding="utf-8", errors="replace")
+    except TimeoutError as err:
+        raise DolphinConnectionError("Timeout talking to the Dolphin cloud") from err
+    except aiohttp.ClientError as err:
+        raise DolphinConnectionError(
+            f"Error talking to the Dolphin cloud: {type(err).__name__}"
+        ) from err
+
+
 class DolphinClient:
     """Talk to the Dolphin cloud."""
 
@@ -220,23 +251,7 @@ class DolphinClient:
 
     async def _post(self, url: str, data: Any) -> str:
         """Send a POST request and return the response body."""
-        try:
-            async with self._session.post(
-                url, data=data, timeout=REQUEST_TIMEOUT
-            ) as response:
-                if response.status in (401, 403):
-                    raise DolphinAuthError(f"HTTP {response.status}")
-                if response.status >= 400:
-                    raise DolphinResponseError(f"HTTP {response.status}")
-                return await response.text(encoding="utf-8", errors="replace")
-        except TimeoutError as err:
-            raise DolphinConnectionError(
-                "Timeout talking to the Dolphin cloud"
-            ) from err
-        except aiohttp.ClientError as err:
-            raise DolphinConnectionError(
-                f"Error talking to the Dolphin cloud: {type(err).__name__}"
-            ) from err
+        return await _http_post(self._session, url, data)
 
     @staticmethod
     def _decode(body: str) -> Any:
@@ -254,6 +269,8 @@ class DolphinClient:
                 message = str(error)[:200]
                 if _AUTH_ERROR.search(message):
                     raise DolphinAuthError(message)
+                if _OFFLINE_ERROR.search(message):
+                    raise DolphinOfflineError(message)
                 raise DolphinResponseError(message)
         return payload
 
@@ -330,6 +347,8 @@ class DolphinClient:
     async def get_state_raw(self, device_name: str) -> dict[str, Any]:
         """Return the raw state of a controller."""
         payload = await self._call("getMainScreenData.php", {"deviceName": device_name})
+        if payload in (None, "", {}, []):
+            raise DolphinEmptyResponseError("Empty device state")
         if not isinstance(payload, dict):
             raise DolphinResponseError("Device state is not a JSON object")
         return payload
@@ -414,3 +433,344 @@ class DolphinClient:
                 raise DolphinResponseError("No shower count in the response")
             return int(count)
         raise DolphinResponseError("getAmountOfShowers.php")  # pragma: no cover
+
+
+# --- Schedules, through the interface of the Dolphin mobile app -------------
+
+DAYS: tuple[str, ...] = ("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat")
+
+_NATIVE_AUTH_ERROR = re.compile(r"auth|token|session|expired|password|login", re.I)
+# The mobile app identifies itself with these values.
+_NATIVE_LANGUAGE = "english"
+_NATIVE_PLATFORM = "ios"
+_NATIVE_APP_VERSION = "3.6"
+
+
+def _clock(value: Any, *, seconds: bool = False) -> str:
+    """Normalize "7:5", "07:05" or "07:05:00" to "07:05" (or "07:05:00")."""
+    parts = str(value).strip().split(":")
+    if len(parts) not in (2, 3) or not all(p.isascii() and p.isdigit() for p in parts):
+        raise ValueError(f"Not a time of day: {value!r}")
+    hour, minute = int(parts[0]), int(parts[1])
+    second = int(parts[2]) if len(parts) == 3 else 0
+    if hour > 23 or minute > 59 or second > 59:
+        raise ValueError(f"Not a time of day: {value!r}")
+    text = f"{hour:02d}:{minute:02d}"
+    return f"{text}:{second:02d}" if seconds else text
+
+
+def _flag(value: Any) -> bool:
+    """Read the "1"/"0" flags of the mobile app interface."""
+    return _to_bool(value) is True
+
+
+def _days(value: Any) -> tuple[str, ...]:
+    """Read "Sun,Tue" into days in week order, dropping anything unknown."""
+    if not isinstance(value, str):
+        return ()
+    found = {part.strip().capitalize() for part in value.split(",")}
+    return tuple(day for day in DAYS if day in found)
+
+
+def _text(value: Any) -> str:
+    """Return a string or number as stripped text, anything else as ""."""
+    if isinstance(value, bool) or not isinstance(value, (str, int, float)):
+        return ""
+    return str(value).strip()
+
+
+@dataclass(frozen=True, slots=True)
+class DolphinSchedule:
+    """A heating schedule: heat to a target at a time of day."""
+
+    id: str
+    active: bool
+    time: str
+    days: tuple[str, ...]
+    # 1 to 6 is a number of showers, 37 and above a temperature.
+    quantity: int | None
+    label: str = ""
+
+    @property
+    def once(self) -> bool:
+        """Return whether the schedule runs one time instead of weekly."""
+        return not self.days
+
+
+@dataclass(frozen=True, slots=True)
+class DolphinFixedSchedule:
+    """A fixed temperature schedule: keep a temperature during a time window."""
+
+    id: str
+    active: bool
+    begin_time: str
+    end_time: str
+    days: tuple[str, ...]
+    once: bool
+    temperature: int | None
+    trigger_threshold: int
+    preheat: bool
+    label: str = ""
+    # Settings of the paid Dolphin plan. They cannot be changed from here and
+    # are sent back unchanged when a schedule is edited.
+    temperature_reduction: bool = False
+    max_showers: int = 0
+
+
+def parse_schedule(data: Any) -> DolphinSchedule | None:
+    """Build a schedule from one entry of getTimers."""
+    if not isinstance(data, dict) or not (schedule_id := _text(data.get("ID"))):
+        return None
+    try:
+        time = _clock(data.get("time"))
+    except ValueError:
+        return None
+    quantity = _to_float(data.get("quantity"))
+    return DolphinSchedule(
+        id=schedule_id,
+        active=_flag(data.get("isActive")),
+        time=time,
+        days=_days(data.get("day")),
+        quantity=int(quantity) if quantity is not None else None,
+        label=_text(data.get("label")),
+    )
+
+
+def parse_fixed_schedule(data: Any) -> DolphinFixedSchedule | None:
+    """Build a fixed temperature schedule from one entry of the cloud's list."""
+    if not isinstance(data, dict) or not (schedule_id := _text(data.get("ID"))):
+        return None
+    try:
+        begin_time = _clock(data.get("beginTime"))
+        end_time = _clock(data.get("endTime"))
+    except ValueError:
+        return None
+    temperature = _to_float(data.get("temperature"))
+    threshold = _to_float(data.get("triggerThreshold"))
+    return DolphinFixedSchedule(
+        id=schedule_id,
+        active=_flag(data.get("isActive")),
+        begin_time=begin_time,
+        end_time=end_time,
+        days=_days(data.get("day")),
+        once=_flag(data.get("isOnce")),
+        temperature=int(temperature) if temperature is not None else None,
+        trigger_threshold=int(threshold) if threshold is not None else 0,
+        preheat=_flag(data.get("isTargetOnStart")),
+        label=_text(data.get("label")),
+        temperature_reduction=_flag(data.get("isTemperatureReduction")),
+        max_showers=int(_to_float(data.get("maxShowers")) or 0),
+    )
+
+
+class DolphinAppClient:
+    """Manage schedules through the interface of the Dolphin mobile app.
+
+    This interface is not documented and may change without notice, so it
+    is only used for schedules, which the Home Assistant interface lacks.
+    """
+
+    def __init__(
+        self, session: aiohttp.ClientSession, email: str, password: str
+    ) -> None:
+        """Initialize the client."""
+        self._session = session
+        self._email = email
+        self._password = password
+        self._token: str | None = None
+        self._login_lock = asyncio.Lock()
+
+    @staticmethod
+    def _decode(body: str) -> Any:
+        """Decode a response body and raise on an error response."""
+        try:
+            payload = json.loads(body)
+        except ValueError as err:
+            raise DolphinResponseError("Response is not JSON") from err
+        if isinstance(payload, dict):
+            for key, value in payload.items():
+                if isinstance(key, str) and key.lower() == "error" and _text(value):
+                    message = _text(value)[:200]
+                    if _NATIVE_AUTH_ERROR.search(message):
+                        raise DolphinAuthError(message)
+                    if _OFFLINE_ERROR.search(message):
+                        raise DolphinOfflineError(message)
+                    raise DolphinResponseError(message)
+        return payload
+
+    async def login(self) -> str:
+        """Sign in and return the session token."""
+        payload = self._decode(
+            await _http_post(
+                self._session,
+                f"{NATIVE_BASE_URL}/login.php",
+                {
+                    "email": self._email,
+                    "password": self._password,
+                    "language": _NATIVE_LANGUAGE,
+                    "platform": _NATIVE_PLATFORM,
+                },
+            )
+        )
+        token = payload.get("sessionToken") if isinstance(payload, dict) else None
+        if not isinstance(token, str) or not token.strip():
+            raise DolphinAuthError("The app interface returned no session token")
+        self._token = token.strip()
+        return self._token
+
+    async def _call(self, endpoint: str, fields: dict[str, str]) -> Any:
+        """Call an endpoint, signing in again once when the session expired."""
+        for attempt in (1, 2):
+            async with self._login_lock:
+                token = self._token or await self.login()
+            try:
+                return self._decode(
+                    await _http_post(
+                        self._session,
+                        f"{NATIVE_BASE_URL}/{endpoint}",
+                        {**fields, "accessToken": token},
+                    )
+                )
+            except DolphinAuthError:
+                if attempt == 2:
+                    raise
+                async with self._login_lock:
+                    if self._token == token:
+                        self._token = None
+        raise DolphinResponseError(endpoint)  # pragma: no cover
+
+    async def _command(self, endpoint: str, fields: dict[str, str]) -> None:
+        """Call an endpoint that answers {"Success": "done"}."""
+        payload = await self._call(endpoint, fields)
+        success = None
+        if isinstance(payload, dict):
+            success = next(
+                (v for k, v in payload.items() if str(k).lower() == "success"), None
+            )
+        if _text(success).lower() != "done":
+            raise DolphinResponseError(f"{endpoint} was not confirmed")
+
+    async def _list(self, endpoint: str, device_name: str) -> list[Any]:
+        payload = await self._call(endpoint, {"deviceName": device_name})
+        if not isinstance(payload, list):
+            raise DolphinResponseError(f"{endpoint} did not return a list")
+        return payload
+
+    async def get_schedules(self, device_name: str) -> list[DolphinSchedule]:
+        """Return the heating schedules of a controller."""
+        items = await self._list("getTimers.php", device_name)
+        return [s for s in map(parse_schedule, items) if s is not None]
+
+    async def get_fixed_schedules(self, device_name: str) -> list[DolphinFixedSchedule]:
+        """Return the fixed temperature schedules of a controller."""
+        items = await self._list("getFixedTemperatureTimers.php", device_name)
+        return [s for s in map(parse_fixed_schedule, items) if s is not None]
+
+    async def get_fixed_schedule_mode(self, device_name: str) -> bool | None:
+        """Return whether the controller runs fixed temperature schedules."""
+        payload = await self._call(
+            "getSettings.php", {"deviceName": device_name, "email": self._email}
+        )
+        if not isinstance(payload, dict) or "isFixedTemperatureEnabled" not in payload:
+            return None
+        return _flag(payload["isFixedTemperatureEnabled"])
+
+    async def set_fixed_schedule_mode(self, device_name: str, enabled: bool) -> None:
+        """Switch between heating schedules and fixed temperature schedules."""
+        endpoint = (
+            "enableFixedTemperature.php" if enabled else "disableFixedTemperature.php"
+        )
+        await self._command(endpoint, {"deviceName": device_name})
+
+    async def set_schedule_active(self, schedule_id: str, active: bool) -> None:
+        """Enable or disable a heating schedule."""
+        endpoint = "enableTimer.php" if active else "disableTimer.php"
+        await self._command(endpoint, {"ID": schedule_id})
+
+    async def delete_schedule(self, schedule_id: str) -> None:
+        """Delete a heating schedule."""
+        await self._command("deleteTimer.php", {"ID": schedule_id})
+
+    def _common(
+        self, device_name: str, days: tuple[str, ...] | list[str], label: str
+    ) -> dict[str, str]:
+        wanted = {str(day).strip().capitalize() for day in days}
+        ordered = [day for day in DAYS if day in wanted]
+        fields = {
+            "deviceName": device_name,
+            "email": self._email,
+            "day": ",".join(ordered),
+            "isOnce": "0" if ordered else "1",
+        }
+        if label.strip():
+            fields["label"] = label.strip()
+        return fields
+
+    async def save_schedule(
+        self,
+        device_name: str,
+        *,
+        time: str,
+        days: tuple[str, ...] | list[str],
+        quantity: int,
+        label: str = "",
+        schedule_id: str | None = None,
+    ) -> None:
+        """Create a heating schedule, or change the one with schedule_id."""
+        fields = {
+            **self._common(device_name, days, label),
+            "quantity": str(int(quantity)),
+            "time": _clock(time, seconds=True),
+        }
+        if schedule_id is None:
+            await self._command("setTimer.php", fields)
+        else:
+            await self._command("editTimer.php", {**fields, "ID": schedule_id})
+
+    async def set_fixed_schedule_active(self, schedule_id: str, active: bool) -> None:
+        """Enable or disable a fixed temperature schedule."""
+        if active:
+            await self._command(
+                "enableFixedTemperatureTimer.php",
+                {"ID": schedule_id, "appVersion": _NATIVE_APP_VERSION},
+            )
+        else:
+            await self._command("disableFixedTemperatureTimer.php", {"ID": schedule_id})
+
+    async def delete_fixed_schedule(self, schedule_id: str) -> None:
+        """Delete a fixed temperature schedule."""
+        await self._command("deleteFixedTemperatureTimer.php", {"ID": schedule_id})
+
+    async def save_fixed_schedule(
+        self,
+        device_name: str,
+        *,
+        begin_time: str,
+        end_time: str,
+        days: tuple[str, ...] | list[str],
+        temperature: int,
+        trigger_threshold: int = 0,
+        preheat: bool = True,
+        label: str = "",
+        temperature_reduction: bool = False,
+        max_showers: int = 0,
+        schedule_id: str | None = None,
+    ) -> None:
+        """Create a fixed temperature schedule, or change the one with schedule_id."""
+        fields = {
+            **self._common(device_name, days, label),
+            "appVersion": _NATIVE_APP_VERSION,
+            "beginTime": _clock(begin_time),
+            "endTime": _clock(end_time),
+            "isTargetOnStart": "1" if preheat else "0",
+            "isTemperatureReduction": "1" if temperature_reduction else "0",
+            "maxShowers": str(int(max_showers)),
+            "temperature": str(int(temperature)),
+            "triggerThreshold": str(int(trigger_threshold)),
+        }
+        if schedule_id is None:
+            await self._command("setFixedTemperatureTimer.php", fields)
+        else:
+            await self._command(
+                "editFixedTemperatureTimer.php", {**fields, "ID": schedule_id}
+            )
