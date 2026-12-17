@@ -26,7 +26,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.restore_state import ExtraStoredData, RestoreEntity
 from homeassistant.util import dt as dt_util
 
-from .api import as_number
+from .api import DolphinState, as_number
 from .const import (
     CONF_VOLTAGE,
     DEFAULT_SCAN_INTERVAL,
@@ -44,6 +44,7 @@ RATE_WINDOW_SECONDS = 20 * 60
 RATE_MIN_SECONDS = 5 * 60
 RATE_MIN_RISE = 2.0
 ATTR_HEATING_RATE = "heating_rate"
+ATTR_FINISH_TIME = "finish_time"
 
 
 async def async_setup_entry(
@@ -59,7 +60,13 @@ async def async_setup_entry(
         entities.append(DolphinWaterTemperatureSensor(coordinator, device_name))
         entities.append(DolphinShowersAvailableSensor(coordinator, device_name))
         entities.append(DolphinTimeToTargetSensor(coordinator, device_name))
-        if device_name in coordinator.energy_meters:
+        state = coordinator.data[device_name]
+        # Current, power and energy come with Dolphin Plus (an energy meter).
+        if (
+            device_name in coordinator.energy_meters
+            or state.power_w is not None
+            or state.total_energy_wh is not None
+        ):
             entities.append(DolphinCurrentSensor(coordinator, device_name))
             entities.append(DolphinPowerSensor(coordinator, device_name, voltage))
             entities.append(DolphinEnergySensor(coordinator, device_name, voltage))
@@ -135,8 +142,8 @@ class DolphinCurrentSensor(DolphinEntity, SensorEntity):
 class DolphinPowerSensor(DolphinEntity, SensorEntity):
     """Power drawn by the heating element.
 
-    The controller measures current only, so power is that current times
-    the mains voltage set in the options.
+    Controllers that report power are read directly. For the others power
+    is the measured current times the mains voltage set in the options.
     """
 
     _attr_translation_key = "power"
@@ -153,15 +160,27 @@ class DolphinPowerSensor(DolphinEntity, SensorEntity):
         self._voltage = voltage
 
     @property
-    def native_value(self) -> float | None:
+    def native_value(self) -> float | int | None:
         """Return the heating power."""
-        if (current := self.device_state.current) is None:
-            return None
-        return round(current * self._voltage, 1)
+        return as_number(_power(self.device_state, self._voltage))
+
+
+def _power(state: DolphinState, voltage: float) -> float | None:
+    """Return the measured power, or an estimate from the current."""
+    if state.power_w is not None:
+        return state.power_w
+    if state.current is None:
+        return None
+    return round(state.current * voltage, 1)
 
 
 class DolphinEnergySensor(DolphinEntity, RestoreSensor):
-    """Energy used by the heating element, summed from the power readings."""
+    """Energy used by the heating element.
+
+    Controllers that report a meter reading are read directly. For the
+    others, and while a reading is missing, the energy is summed from the
+    power readings.
+    """
 
     _attr_translation_key = "energy"
     _attr_device_class = SensorDeviceClass.ENERGY
@@ -191,12 +210,24 @@ class DolphinEnergySensor(DolphinEntity, RestoreSensor):
                 self._total = max(float(last.native_value), 0.0)  # type: ignore[arg-type]
             except (TypeError, ValueError):
                 self._total = 0.0
+        self._use_meter()
         self._remember()
+
+    def _use_meter(self) -> bool:
+        """Take over the controller's meter reading when there is one."""
+        if (
+            self.available
+            and (reading := self.device_state.total_energy_wh) is not None
+        ):
+            self._total = reading / 1000
+            return True
+        return False
 
     def _remember(self) -> None:
         """Remember the latest power reading for the next step."""
-        if self.available and (current := self.device_state.current) is not None:
-            self._last_power = current * self._voltage
+        power = _power(self.device_state, self._voltage) if self.available else None
+        if power is not None:
+            self._last_power = power
             self._last_time = dt_util.utcnow()
         else:
             self._last_power = None
@@ -204,8 +235,12 @@ class DolphinEnergySensor(DolphinEntity, RestoreSensor):
 
     @callback
     def _handle_coordinator_update(self) -> None:
-        """Add the energy used since the previous reading."""
-        if self._last_power is not None and self._last_time is not None:
+        """Read the meter, or add the energy used since the previous reading."""
+        if (
+            not self._use_meter()
+            and self._last_power is not None
+            and self._last_time is not None
+        ):
             elapsed = (dt_util.utcnow() - self._last_time).total_seconds()
             if 0 < elapsed <= self._max_gap:
                 self._total += self._last_power * elapsed / 3_600_000
@@ -232,8 +267,9 @@ class HeatingRateData(ExtraStoredData):
 class DolphinTimeToTargetSensor(DolphinEntity, RestoreEntity, SensorEntity):
     """Estimated time until the water reaches the target temperature.
 
-    The heating rate is learned from the temperature readings and kept
-    across restarts, so an estimate is available from the first minute.
+    The controller's own finish time is used when it reports one. Otherwise
+    the estimate comes from a heating rate that is learned from the
+    temperature readings and kept across restarts.
     """
 
     _attr_translation_key = "time_to_target"
@@ -291,13 +327,31 @@ class DolphinTimeToTargetSensor(DolphinEntity, RestoreEntity, SensorEntity):
             self._samples.clear()
         super()._handle_coordinator_update()
 
+    def _minutes_from_controller(self) -> int | None:
+        """Return the minutes until the finish time the controller reports."""
+        if not (finish := self.device_state.estimated_target_time):
+            return None
+        hour, minute = (int(part) for part in finish.split(":"))
+        now = dt_util.now()
+        target = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+        seconds = (target - now).total_seconds()
+        # The controller sends a clock time without a date.
+        if seconds < -12 * 3600:
+            seconds += 24 * 3600
+        elif seconds > 12 * 3600:
+            seconds -= 24 * 3600
+        return max(0, math.ceil(seconds / 60))
+
     @property
     def native_value(self) -> int | None:
         """Return the minutes left until the target temperature."""
         state = self.device_state
+        if not state.power:
+            return None
+        if (minutes := self._minutes_from_controller()) is not None:
+            return minutes
         if (
-            not state.power
-            or state.temperature is None
+            state.temperature is None
             or state.target_temperature is None
             or self._rate is None
         ):
@@ -309,9 +363,11 @@ class DolphinTimeToTargetSensor(DolphinEntity, RestoreEntity, SensorEntity):
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        """Return the learned heating rate in degrees per minute."""
+        """Return the reported finish time and the learned heating rate."""
+        state = self.device_state
         return {
-            ATTR_HEATING_RATE: round(self._rate, 4) if self._rate is not None else None
+            ATTR_FINISH_TIME: state.estimated_target_time if state.power else None,
+            ATTR_HEATING_RATE: round(self._rate, 4) if self._rate is not None else None,
         }
 
 

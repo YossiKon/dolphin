@@ -27,6 +27,7 @@ REQUEST_TIMEOUT = aiohttp.ClientTimeout(total=15)
 _AUTH_ERROR = re.compile(
     r"auth|api.?key|secret.?key|password|credential|permission|login|token", re.I
 )
+_CLOCK_TIME = re.compile(r"([01]?\d|2[0-3]):[0-5]\d")
 _FAILED_BODIES = {"failed", "fail", "error", "unauthorized"}
 
 
@@ -65,6 +66,12 @@ class DolphinState:
     sabbath: bool = False
     fixed_temperature: bool = False
     shower_temperatures: dict[int, float] = field(default_factory=dict)
+    # Reported for accounts with Dolphin Plus (controllers with an energy meter).
+    dolphin_plus: bool | None = None
+    power_w: float | None = None
+    total_energy_wh: float | None = None
+    # Local time ("HH:MM") at which the controller expects to reach the target.
+    estimated_target_time: str | None = None
 
     def showers_available(self) -> int | None:
         """Return how many showers the current water temperature allows."""
@@ -101,9 +108,9 @@ def _to_bool(value: Any) -> bool | None:
         return value != 0
     if isinstance(value, str):
         text = value.strip().lower()
-        if text in ("on", "1", "true", "yes"):
+        if text in ("on", "1", "true", "yes", "enabled"):
             return True
-        if text in ("off", "0", "false", "no"):
+        if text in ("off", "0", "false", "no", "disabled"):
             return False
     return None
 
@@ -165,6 +172,25 @@ def parse_state(data: Any, previous: DolphinState | None = None) -> DolphinState
         showers := _parse_shower_temperatures(data.get("showerTemperature"))
     ) is not None:
         changes["shower_temperatures"] = showers
+
+    if (plus := _to_bool(data.get("dolphinPlus"))) is not None:
+        changes["dolphin_plus"] = plus
+
+    power_w = _to_float(data.get("PowerW"))
+    changes["power_w"] = max(power_w, 0.0) if power_w is not None else None
+
+    # A running meter never goes down. Keeping the last reading through a
+    # missing or lower value avoids a false "meter was reset" in statistics.
+    total = _to_float(data.get("TotalEnergyWh"))
+    if total is not None and total > 0 and total >= (state.total_energy_wh or 0):
+        changes["total_energy_wh"] = total
+
+    eta = data.get("estimatedTargetTime")
+    changes["estimated_target_time"] = (
+        eta.strip()
+        if isinstance(eta, str) and _CLOCK_TIME.fullmatch(eta.strip())
+        else None
+    )
 
     return replace(state, **changes)
 
