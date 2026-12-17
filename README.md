@@ -1,52 +1,138 @@
 # Dolphin for Home Assistant
 
-[Home Assistant](https://www.home-assistant.io/) Integration for [Dolphin](https://www.dolphinboiler.com) Boiler - Smart Water Heating Control
+[Home Assistant](https://www.home-assistant.io/) integration for the
+[Dolphin](https://www.dolphinboiler.com) smart water heater controller.
 
-[![hacs_badge](https://img.shields.io/badge/HACS-Custom-orange.svg)](https://github.com/custom-components/hacs)
+[![hacs_badge](https://img.shields.io/badge/HACS-Custom-orange.svg)](https://hacs.xyz/)
 
-<p align="center"><img src="https://raw.githubusercontent.com/home-assistant/brands/43fe40e19cc76a6d9b18a38bb178f6dcc6ba05d5/custom_integrations/dolphin/logo.png" width="647" height="128" alt=""/></p>
+This is a maintained continuation of
+[0xAlon/dolphin](https://github.com/0xAlon/dolphin) by Alon Teplitsky, rewritten
+for current Home Assistant. Existing installations are migrated automatically;
+see [Upgrading from the original integration](#upgrading-from-the-original-integration).
 
-The component is developed by [Alon Teplitsky](https://www.linkedin.com/in/alon-teplitsky/).
+## What you get
+
+One device per Dolphin controller, named after its nickname in the Dolphin app.
+
+| Entity | Type | Notes |
+| --- | --- | --- |
+| *(device name)* | Climate | Water temperature, target temperature, on/off, and whether the element is heating or idle. |
+| Water temperature | Sensor | For graphs and long-term statistics. |
+| Showers available | Sensor | How many showers the current water temperature allows. The `shower_temperatures` attribute holds the controller's own table, which changes with the season. |
+| Time to target temperature | Sensor | Estimate in minutes. The heating rate is learned from your boiler and kept across restarts. |
+| Current | Sensor | Heating current. Controllers with an energy meter only. |
+| Power | Sensor | Current × mains voltage. Controllers with an energy meter only. |
+| Energy | Sensor | Running total in kWh, ready for the Energy dashboard. Controllers with an energy meter only. |
+| 1 shower, 2 showers, … | Switch | Heats just enough water for that many showers. The `temperature` attribute is the water temperature it heats to. |
+| Fixed temperature | Switch | Keeps the water at the target temperature. |
+| Sabbath mode | Switch | |
+| Showers today | Sensor | Optional and experimental, see [Options](#options). |
+
+### Action: `dolphin.heat_for_showers`
+
+Heats just enough water for a number of showers, using the controller's current
+temperature table. It does nothing when the water is already hot enough, so it
+is safe to call from an automation without checking first.
+
+```yaml
+action: dolphin.heat_for_showers
+target:
+  entity_id: climate.dolphin
+data:
+  showers: 2
+```
+
+### Behaviour worth knowing
+
+- Turning the climate entity on without a temperature heats the whole tank
+  (71 °C). Set a temperature, use a shower switch or call the action to heat less.
+- Setting a target at or below the water temperature stops the boiler instead
+  of heating.
+- While Sabbath mode is on, heating commands are refused with a clear message.
+  The entities stay available, so the water temperature keeps being recorded.
+- Shower switches and the action are refused while fixed temperature mode is on.
+- If the Dolphin cloud does not answer, the last values are kept for three
+  polls. After that the entities become unavailable instead of showing old data.
+- If the password is changed in the Dolphin app, Home Assistant asks for the new
+  one. Nothing has to be removed or added again.
 
 ## Installation
 
 ### HACS
 
-1. Install [HACS](https://hacs.xyz/)
-
-<a href="https://my.home-assistant.io/redirect/hacs_repository/?owner=0xAlon&repository=dolphin&category=integration" target="_blank"><img src="https://my.home-assistant.io/badges/hacs_repository.svg" alt="Open your Home Assistant instance and open a repository inside the Home Assistant Community Store." /></a>
-
-2. Go to HACS "Integrations >" section
-3. In the lower right click "+ Explore & Download repositories"
-4. Search for "dolphin" and add it
-5. Restart Home Assistant
-
-<a href="https://my.home-assistant.io/redirect/config_flow_start/?domain=dolphin" target="_blank"><img src="https://my.home-assistant.io/badges/config_flow_start.svg" alt="Open your Home Assistant instance and start setting up a new integration." /></a>
-
-5. In the Home Assistant UI go to "Settings"
-6. Click "Devices & Services"
-7. Click "+ Add Integration"
-8. Search for "dolphin"
+1. In HACS, open the menu and choose **Custom repositories**.
+2. Add `https://github.com/YossiKon/dolphin` with the type **Integration**.
+3. Download **Dolphin** and restart Home Assistant.
 
 ### Manual
 
-1. Using the tool of choice open the directory (folder) for your [HA configuration](https://www.home-assistant.io/docs/configuration/) (where you find `configuration.yaml`).
-2. If you do not have a `custom_components` directory (folder) there, you need to create it.
-3. In the `custom_components` directory (folder) create a new folder called `dolphin`.
-4. Download _all_ the files from the `custom_components/dolphin/` directory (folder) in this repository.
-5. Place the files you downloaded in the new directory (folder) you created.
-6. Restart Home Assistant
-7. In the Home Assistant UI go to "Configuration"
-8. Click "Integrations"
-9. Click "+ Add Integration"
-10. Search for "dolphin"
+Copy the `custom_components/dolphin` folder into the `custom_components` folder
+of your Home Assistant configuration and restart Home Assistant.
 
-## Devices
+## Setup
 
-A device is created for each dolphin unit. Each device contains:
+Go to **Settings → Devices & services → Add integration**, search for
+**Dolphin** and sign in with the e-mail address and password of your Dolphin
+app account.
 
-- `Climate sensor`
-- `Electric current sensor (on supported devices)`
-- `Fixed temperature switch`
-- `Sabbath mode switch`
-- `Shower switches`
+## Options
+
+**Settings → Devices & services → Dolphin → Configure**
+
+| Option | Default | Notes |
+| --- | --- | --- |
+| Mains voltage | 230 V | The controller measures current only. Power and energy are calculated with this voltage. |
+| Update interval | 30 s | How often the Dolphin cloud is asked for new data. |
+| Showers today sensor | off | Counts today's showers. It uses the interface of the Dolphin mobile app instead of the Home Assistant one, so it may stop working when the app changes. If that interface refuses the login, the sensor turns itself off until the integration is reloaded. |
+
+## Upgrading from the original integration
+
+Replace the files (through HACS or manually) and restart. On the first start:
+
+- The saved account is converted, there is no need to sign in again.
+- Existing entities keep their entity IDs, names, history and dashboard cards.
+- Dead duplicate entities are removed. The original integration created one
+  every time an entity was renamed.
+
+What changes:
+
+- Shower switches are called "1 shower", "2 showers", … The temperature moved
+  from the name to the `temperature` attribute, because it changes with the season.
+- Shower switches now show the real state, including heating that was started in
+  the Dolphin app, and stay available while the boiler heats.
+- `climate.turn_off` on a boiler that is already off does nothing. The original
+  integration switched the boiler **on** at 71 °C in that case.
+- New sensors appear: water temperature, showers available, time to target
+  temperature, power and energy.
+
+## Troubleshooting
+
+**Settings → Devices & services → Dolphin → ⋮ → Download diagnostics** creates a
+file with the integration's state and the last raw answer of the Dolphin cloud.
+E-mail address, password, keys and device identifiers are removed. Attach it
+when you open an issue.
+
+## Privacy and security
+
+- The integration talks only to `api.dolphinboiler.com`, over HTTPS with
+  certificate verification, and has no third-party dependencies.
+- The password is stored in Home Assistant's configuration storage, as for any
+  cloud integration that signs in with a password. It is needed to get a new API
+  key when the cloud retires the old one. It is never written to the log.
+- This is a cloud integration: the controller has no local interface, so it
+  needs an internet connection.
+
+## Development
+
+```shell
+pip install -r requirements_test.txt
+pytest
+```
+
+The tests run a real Home Assistant against a fake Dolphin cloud. They pass on
+Home Assistant 2026.2, 2026.10 and 2026.12.
+
+## Credits
+
+Originally developed by [Alon Teplitsky](https://www.linkedin.com/in/alon-teplitsky/).
+Released under the MIT license.

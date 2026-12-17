@@ -1,4 +1,5 @@
 {
-    "name": "dolphin",
-    "render_readme": true
+  "name": "Dolphin",
+  "render_readme": true,
+  "homeassistant": "2026.2.0"
 }

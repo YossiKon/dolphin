@@ -1,0 +1,4 @@
+# Use the release that matches the Home Assistant version under test.
+# For Home Assistant older than 2026.12 install
+# pytest-homeassistant-custom-component instead.
+pytest-homeassistant
