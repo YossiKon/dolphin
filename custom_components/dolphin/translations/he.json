@@ -1,0 +1,139 @@
+{
+  "config": {
+    "abort": {
+      "already_configured": "החשבון הזה כבר מוגדר.",
+      "reauth_successful": "הסיסמה עודכנה.",
+      "reconfigure_successful": "הסיסמה עודכנה."
+    },
+    "error": {
+      "cannot_connect": "לא ניתן להתחבר לענן של Dolphin. בדקו את החיבור לאינטרנט ונסו שוב.",
+      "invalid_auth": "כתובת הדוא\"ל או הסיסמה שגויות.",
+      "no_devices": "אין בקר Dolphin שמקושר לחשבון הזה.",
+      "unknown": "הענן של Dolphin החזיר תשובה לא צפויה. הפרטים נמצאים ביומן."
+    },
+    "step": {
+      "reauth_confirm": {
+        "data": {
+          "password": "סיסמה"
+        },
+        "data_description": {
+          "password": "הסיסמה של החשבון באפליקציית Dolphin."
+        },
+        "description": "הענן של Dolphin דחה את הסיסמה השמורה של {email}.",
+        "title": "התחברות מחדש"
+      },
+      "reconfigure": {
+        "data": {
+          "password": "סיסמה"
+        },
+        "data_description": {
+          "password": "הסיסמה של החשבון באפליקציית Dolphin."
+        },
+        "description": "הזינו את הסיסמה העדכנית של {email}.",
+        "title": "עדכון סיסמה"
+      },
+      "user": {
+        "data": {
+          "email": "דוא\"ל",
+          "password": "סיסמה"
+        },
+        "data_description": {
+          "email": "כתובת הדוא\"ל של החשבון באפליקציית Dolphin.",
+          "password": "הסיסמה של החשבון באפליקציית Dolphin."
+        },
+        "description": "התחברו עם החשבון שבו אתם משתמשים באפליקציית Dolphin.",
+        "title": "חשבון Dolphin"
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "current": {
+        "name": "זרם"
+      },
+      "energy": {
+        "name": "אנרגיה"
+      },
+      "power": {
+        "name": "הספק"
+      },
+      "showers_available": {
+        "name": "מקלחות זמינות",
+        "unit_of_measurement": "מקלחות"
+      },
+      "showers_today": {
+        "name": "מקלחות היום",
+        "unit_of_measurement": "מקלחות"
+      },
+      "time_to_target": {
+        "name": "זמן עד טמפרטורת היעד"
+      },
+      "water_temperature": {
+        "name": "טמפרטורת המים"
+      }
+    },
+    "switch": {
+      "fixed_temperature": {
+        "name": "טמפרטורה קבועה"
+      },
+      "sabbath_mode": {
+        "name": "מצב שבת"
+      },
+      "shower": {
+        "name": "מקלחת אחת"
+      },
+      "showers": {
+        "name": "{count} מקלחות"
+      }
+    }
+  },
+  "exceptions": {
+    "cannot_connect": {
+      "message": "לא ניתן לקבל נתונים מהענן של Dolphin: {error}"
+    },
+    "command_failed": {
+      "message": "הענן של Dolphin לא קיבל את הפקודה: {error}"
+    },
+    "fixed_temperature_active": {
+      "message": "מצב טמפרטורה קבועה פעיל. כבו אותו כדי לחמם לפי מספר מקלחות."
+    },
+    "invalid_auth": {
+      "message": "הענן של Dolphin דחה את הסיסמה השמורה."
+    },
+    "invalid_shower_count": {
+      "message": "לבקר אין הגדרה ל-{showers} מקלחות. המקסימום הוא {maximum}."
+    },
+    "sabbath_mode_active": {
+      "message": "מצב שבת פעיל. כבו אותו כדי לשלוט בדוד."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "data": {
+          "scan_interval": "מרווח עדכון",
+          "showers_today": "חיישן מקלחות היום (ניסיוני)",
+          "voltage": "מתח הרשת"
+        },
+        "data_description": {
+          "scan_interval": "כל כמה זמן לבקש נתונים חדשים מהענן של Dolphin.",
+          "showers_today": "מוסיף חיישן שסופר את המקלחות של היום. הוא משתמש בממשק של אפליקציית Dolphin, שעלול להשתנות בלי הודעה.",
+          "voltage": "הבקר מודד זרם בלבד. ההספק והאנרגיה מחושבים לפי המתח הזה."
+        },
+        "title": "אפשרויות Dolphin"
+      }
+    }
+  },
+  "services": {
+    "heat_for_showers": {
+      "description": "מחמם רק את כמות המים שנדרשת למספר מקלחות. לא עושה כלום אם המים כבר חמים מספיק.",
+      "fields": {
+        "showers": {
+          "description": "מספר המקלחות שיש לחמם עבורן.",
+          "name": "מקלחות"
+        }
+      },
+      "name": "חימום לפי מספר מקלחות"
+    }
+  }
+}

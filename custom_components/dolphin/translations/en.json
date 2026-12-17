@@ -1,0 +1,139 @@
+{
+  "config": {
+    "abort": {
+      "already_configured": "This account is already configured.",
+      "reauth_successful": "The password was updated.",
+      "reconfigure_successful": "The password was updated."
+    },
+    "error": {
+      "cannot_connect": "Could not reach the Dolphin cloud. Check the internet connection and try again.",
+      "invalid_auth": "The e-mail address or the password is wrong.",
+      "no_devices": "No Dolphin controller is linked to this account.",
+      "unknown": "The Dolphin cloud returned an unexpected response. See the log for details."
+    },
+    "step": {
+      "reauth_confirm": {
+        "data": {
+          "password": "Password"
+        },
+        "data_description": {
+          "password": "The password of the Dolphin app account."
+        },
+        "description": "The Dolphin cloud rejected the saved password for {email}.",
+        "title": "Sign in again"
+      },
+      "reconfigure": {
+        "data": {
+          "password": "Password"
+        },
+        "data_description": {
+          "password": "The password of the Dolphin app account."
+        },
+        "description": "Enter the current password for {email}.",
+        "title": "Update the password"
+      },
+      "user": {
+        "data": {
+          "email": "E-mail",
+          "password": "Password"
+        },
+        "data_description": {
+          "email": "The e-mail address of the Dolphin app account.",
+          "password": "The password of the Dolphin app account."
+        },
+        "description": "Sign in with the account used in the Dolphin app.",
+        "title": "Dolphin account"
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "current": {
+        "name": "Current"
+      },
+      "energy": {
+        "name": "Energy"
+      },
+      "power": {
+        "name": "Power"
+      },
+      "showers_available": {
+        "name": "Showers available",
+        "unit_of_measurement": "showers"
+      },
+      "showers_today": {
+        "name": "Showers today",
+        "unit_of_measurement": "showers"
+      },
+      "time_to_target": {
+        "name": "Time to target temperature"
+      },
+      "water_temperature": {
+        "name": "Water temperature"
+      }
+    },
+    "switch": {
+      "fixed_temperature": {
+        "name": "Fixed temperature"
+      },
+      "sabbath_mode": {
+        "name": "Sabbath mode"
+      },
+      "shower": {
+        "name": "1 shower"
+      },
+      "showers": {
+        "name": "{count} showers"
+      }
+    }
+  },
+  "exceptions": {
+    "cannot_connect": {
+      "message": "Could not get data from the Dolphin cloud: {error}"
+    },
+    "command_failed": {
+      "message": "The Dolphin cloud did not accept the command: {error}"
+    },
+    "fixed_temperature_active": {
+      "message": "Fixed temperature mode is active. Turn it off to heat for a number of showers."
+    },
+    "invalid_auth": {
+      "message": "The Dolphin cloud rejected the saved password."
+    },
+    "invalid_shower_count": {
+      "message": "The controller has no setting for {showers} showers. The maximum is {maximum}."
+    },
+    "sabbath_mode_active": {
+      "message": "Sabbath mode is active. Turn it off to control the boiler."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "data": {
+          "scan_interval": "Update interval",
+          "showers_today": "Showers today sensor (experimental)",
+          "voltage": "Mains voltage"
+        },
+        "data_description": {
+          "scan_interval": "How often the Dolphin cloud is asked for new data.",
+          "showers_today": "Adds a sensor that counts today's showers. It uses the interface of the Dolphin mobile app, which may change without notice.",
+          "voltage": "The controller measures current only. Power and energy are calculated with this voltage."
+        },
+        "title": "Dolphin options"
+      }
+    }
+  },
+  "services": {
+    "heat_for_showers": {
+      "description": "Heats just enough water for a number of showers. Does nothing when the water is already hot enough.",
+      "fields": {
+        "showers": {
+          "description": "The number of showers to heat for.",
+          "name": "Showers"
+        }
+      },
+      "name": "Heat for showers"
+    }
+  }
+}
