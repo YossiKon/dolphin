@@ -37,7 +37,7 @@ async def test_measurements(
     assert current.attributes["unit_of_measurement"] == "A"
 
     power = hass.states.get("sensor.boiler_power")
-    assert power.state == "2346.0"
+    assert power.state == "2346"
     assert power.attributes["device_class"] == "power"
     assert power.attributes["unit_of_measurement"] == "W"
 
@@ -81,7 +81,7 @@ async def test_energy_adds_up_and_skips_gaps(
     hass.config_entries.async_update_entry(entry, options=entry_options)
     cloud.state.update(Power="ON", Energy=10, targetTemperature=65)
     await setup_entry(hass, entry)
-    assert hass.states.get("sensor.boiler_power").state == "2400.0"
+    assert hass.states.get("sensor.boiler_power").state == "2400"
     assert float(hass.states.get("sensor.boiler_energy").state) == 0
 
     # 2400 W for one hour, polled every 30 seconds.
@@ -222,3 +222,107 @@ async def test_showers_today_is_optional_and_fails_quietly(
         await advance(hass, freezer, 30)
     assert cloud.app_logins == logins + 1
     assert hass.states.get(sensor).state == "unavailable"
+
+
+PLUS = {
+    "dolphinPlus": "enabled",
+    "Power": "ON",
+    "Energy": 10.8,
+    "PowerW": 2529,
+    "TotalEnergyWh": 563246,
+    "Temperature": 53,
+    "targetTemperature": 54,
+}
+
+
+async def test_dolphin_plus_power_and_energy_come_from_the_controller(
+    hass: HomeAssistant, cloud: FakeCloud, entry: MockConfigEntry, freezer: Any
+) -> None:
+    """Values as reported by a real controller with Dolphin Plus."""
+    cloud.state.update(PLUS)
+    await setup_entry(hass, entry)
+    # Measured power, not current times an assumed voltage (2484 W).
+    assert hass.states.get("sensor.boiler_power").state == "2529"
+    assert hass.states.get("sensor.boiler_current").state == "10.8"
+    assert hass.states.get("sensor.boiler_energy").state == "563.246"
+
+    # The meter decides, however long the element runs between polls.
+    for _ in range(10):
+        await advance(hass, freezer, 30)
+    assert hass.states.get("sensor.boiler_energy").state == "563.246"
+    cloud.state.update(TotalEnergyWh=563277)
+    await advance(hass, freezer, 30)
+    assert hass.states.get("sensor.boiler_energy").state == "563.277"
+
+    # A missing or lower reading must not look like a meter reset.
+    for glitch in (0, None, 1200, "n/a"):
+        cloud.state.update(TotalEnergyWh=glitch, PowerW=0, Energy=0, Power="OFF")
+        await advance(hass, freezer, 30)
+        assert hass.states.get("sensor.boiler_energy").state == "563.277", glitch
+    del cloud.state["TotalEnergyWh"]
+    await advance(hass, freezer, 30)
+    assert hass.states.get("sensor.boiler_energy").state == "563.277"
+    assert hass.states.get("sensor.boiler_power").state == "0"
+
+
+async def test_dolphin_plus_meter_replaces_a_restored_estimate(
+    hass: HomeAssistant, cloud: FakeCloud, entry: MockConfigEntry
+) -> None:
+    mock_restore_cache_with_extra_data(
+        hass,
+        [
+            (
+                State("sensor.boiler_energy", "563.1"),
+                {"native_value": 563.1, "native_unit_of_measurement": "kWh"},
+            )
+        ],
+    )
+    cloud.state.update(PLUS)
+    await setup_entry(hass, entry)
+    assert hass.states.get("sensor.boiler_energy").state == "563.246"
+
+
+async def test_plus_sensors_without_the_energy_meter_flag(
+    hass: HomeAssistant, cloud: FakeCloud, entry: MockConfigEntry
+) -> None:
+    cloud.energy_meter = "0"
+    cloud.state.update(PLUS)
+    await setup_entry(hass, entry)
+    assert hass.states.get("sensor.boiler_power").state == "2529"
+    assert hass.states.get("sensor.boiler_energy").state == "563.246"
+
+
+async def test_time_to_target_uses_the_controllers_finish_time(
+    hass: HomeAssistant, cloud: FakeCloud, entry: MockConfigEntry, freezer: Any
+) -> None:
+    sensor = "sensor.boiler_time_to_target_temperature"
+    await hass.config.async_set_time_zone("Asia/Jerusalem")
+    freezer.move_to("2026-12-17 20:18:30+00:00")  # 22:18:30 local time
+    cloud.state.update(PLUS, estimatedTargetTime="22:28")
+    await setup_entry(hass, entry)
+    state = hass.states.get(sensor)
+    assert state.state == "10"
+    assert state.attributes["finish_time"] == "22:28"
+
+    await advance(hass, freezer, 5 * 60)
+    assert hass.states.get(sensor).state == "5"
+    # The minute has passed but the boiler still heats.
+    await advance(hass, freezer, 6 * 60)
+    assert hass.states.get(sensor).state == "0"
+
+    # Around midnight the clock time belongs to the next day.
+    freezer.move_to("2026-12-17 21:50:00+00:00")  # 23:50 local time
+    cloud.state.update(estimatedTargetTime="00:20")
+    await advance(hass, freezer, 30)
+    assert hass.states.get(sensor).state == "30"
+
+    # Nonsense from the cloud falls back to "unknown" (no learned rate yet).
+    cloud.state.update(estimatedTargetTime="soon")
+    await advance(hass, freezer, 30)
+    assert hass.states.get(sensor).state == "unknown"
+
+    cloud.state.update(Power="OFF", estimatedTargetTime="00:20")
+    await advance(hass, freezer, 30)
+    state = hass.states.get(sensor)
+    assert state.state == "unknown"
+    assert state.attributes["finish_time"] is None

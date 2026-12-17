@@ -201,3 +201,36 @@ async def test_migration_fails_without_credentials(
     entry.add_to_hass(hass)
     await setup_entry(hass, entry)
     assert entry.state is ConfigEntryState.MIGRATION_ERROR
+
+
+async def test_removing_and_adding_again_keeps_customized_entities(
+    hass: HomeAssistant,
+    cloud: FakeCloud,
+    entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Stable unique IDs let Home Assistant restore what the user renamed."""
+    await setup_entry(hass, entry)
+    entity_registry.async_update_entity(
+        "sensor.boiler_current", new_entity_id="sensor.my_amps", name="My amps"
+    )
+    await hass.async_block_till_done()
+    assert await hass.config_entries.async_remove(entry.entry_id)
+    await hass.async_block_till_done()
+    assert hass.states.get("climate.boiler") is None
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": "user"}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_EMAIL: EMAIL, CONF_PASSWORD: PASSWORD}
+    )
+    await hass.async_block_till_done()
+    assert result["type"].value == "create_entry"
+
+    restored = entity_registry.async_get("sensor.my_amps")
+    assert restored is not None
+    assert restored.unique_id == f"{SLUG}_current"
+    assert restored.name == "My amps"
+    assert hass.states.get("sensor.my_amps").state == "0.0"
+    assert hass.states.get("sensor.boiler_current") is None
