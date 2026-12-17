@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import replace
 from datetime import datetime, timedelta
 from typing import Any
@@ -27,6 +28,7 @@ from .api import (
     DolphinOfflineError,
     DolphinSchedule,
     DolphinState,
+    fixed_schedule_mode,
     parse_state,
 )
 from .const import (
@@ -103,8 +105,14 @@ class DolphinCoordinator(DataUpdateCoordinator[dict[str, DolphinState]]):
         self.schedules: dict[str, dict[str, DolphinSchedule]] = {}
         self.fixed_schedules: dict[str, dict[str, DolphinFixedSchedule]] = {}
         self.fixed_schedule_mode: dict[str, bool] = {}
+        self.raw_settings: dict[str, Any] = {}
         # Controllers whose schedules were read successfully the last time.
         self.schedules_synced: set[str] = set()
+        # Unique IDs of the schedules that have a switch.
+        self.schedule_unique_ids: set[str] = set()
+        # Held while schedules are read or changed, so that a change and the
+        # read that follows it are never interleaved with a regular poll.
+        self.schedule_lock = asyncio.Lock()
         self._schedules_updated: datetime | None = None
         self._last_temperature: dict[str, tuple[float, datetime]] = {}
         self._showers_enabled: bool = entry.options.get(
@@ -211,7 +219,8 @@ class DolphinCoordinator(DataUpdateCoordinator[dict[str, DolphinState]]):
             ) from err
 
         await self._async_update_showers_today(now)
-        await self._async_update_schedules(now)
+        async with self.schedule_lock:
+            await self._async_update_schedules(now)
         return data
 
     def _with_temperature_grace(
@@ -280,7 +289,7 @@ class DolphinCoordinator(DataUpdateCoordinator[dict[str, DolphinState]]):
             try:
                 schedules = await self.app.get_schedules(name)
                 fixed = await self.app.get_fixed_schedules(name)
-                mode = await self.app.get_fixed_schedule_mode(name)
+                settings = await self.app.get_settings(name)
             except DolphinAuthError as err:
                 # Never retry a refused login in a loop.
                 self.app = None
@@ -301,13 +310,23 @@ class DolphinCoordinator(DataUpdateCoordinator[dict[str, DolphinState]]):
                 continue
             self.schedules[name] = {schedule.id: schedule for schedule in schedules}
             self.fixed_schedules[name] = {schedule.id: schedule for schedule in fixed}
-            if mode is not None:
+            self.raw_settings[name] = settings
+            if (mode := fixed_schedule_mode(settings)) is not None:
                 self.fixed_schedule_mode[name] = mode
             self.schedules_synced.add(name)
 
+    async def async_fetch_schedules(self, device_name: str) -> bool:
+        """Read the schedules of a controller now; return whether that worked.
+
+        The caller holds schedule_lock and updates the entities afterwards.
+        """
+        await self._async_update_schedules(dt_util.utcnow(), device_name)
+        return device_name in self.schedules_synced
+
     async def async_refresh_schedules(self, device_name: str) -> None:
         """Read the schedules of a controller now and update the entities."""
-        await self._async_update_schedules(dt_util.utcnow(), device_name)
+        async with self.schedule_lock:
+            await self._async_update_schedules(dt_util.utcnow(), device_name)
         self.async_update_listeners()
 
     def async_set_state(self, device_name: str, **changes: Any) -> None:

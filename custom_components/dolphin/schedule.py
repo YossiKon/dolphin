@@ -7,6 +7,7 @@ https://github.com/eliyahweinberg/Dolphin-Boiler.
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from datetime import time
 import re
 from typing import Any
@@ -14,7 +15,7 @@ from typing import Any
 from homeassistant.components.switch import SwitchEntity
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.exceptions import ServiceValidationError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util import slugify
@@ -64,7 +65,7 @@ def async_setup_schedule_switches(
     )
 
     registry = er.async_get(hass)
-    created: set[str] = set()
+    created = coordinator.schedule_unique_ids
 
     @callback
     def _async_sync() -> None:
@@ -167,10 +168,19 @@ class DolphinScheduleSwitchBase(DolphinEntity, SwitchEntity):
         self._attr_translation_placeholders = {"name": self._display_name()}
 
     @property
-    def _schedule(self) -> Any:
+    def _schedules(self) -> dict[str, Any]:
+        """Return the schedules of this kind that the controller has."""
         raise NotImplementedError
 
+    @property
+    def _schedule(self) -> Any:
+        return self._schedules.get(self._schedule_id)
+
     def _display_name(self) -> str:
+        raise NotImplementedError
+
+    def _active_command(self, active: bool) -> Awaitable[None]:
+        """Return the command that enables or disables the schedule."""
         raise NotImplementedError
 
     @property
@@ -219,7 +229,50 @@ class DolphinScheduleSwitchBase(DolphinEntity, SwitchEntity):
         await self._async_set_active(False)
 
     async def _async_set_active(self, active: bool) -> None:
-        raise NotImplementedError
+        await self._async_send(self._active_command(active), reauth=False)
+        await self._async_done()
+
+    async def _async_edit(self, save: Callable[[], Awaitable[None]]) -> None:
+        """Send a changed schedule and stay with it.
+
+        The Dolphin cloud does not change a schedule in place: it replaces
+        it with a new one that has another ID and is enabled. The switch
+        moves to the new ID, so its entity ID and settings in Home Assistant
+        stay, and a schedule that was disabled is disabled again.
+        """
+        coordinator = self.coordinator
+        device_name = self._device_name
+        async with coordinator.schedule_lock:
+            before = set(self._schedules)
+            was_active = bool(self._schedule and self._schedule.active)
+            await self._async_send(save(), reauth=False)
+            if not await coordinator.async_fetch_schedules(device_name):
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN,
+                    translation_key="schedule_not_confirmed",
+                )
+            if self._schedule is None:
+                added = [key for key in self._schedules if key not in before]
+                if len(added) == 1:
+                    self._async_follow(added[0])
+            if self._schedule is not None and self._schedule.active and not was_active:
+                await self._async_send(self._active_command(False), reauth=False)
+                await coordinator.async_fetch_schedules(device_name)
+        coordinator.async_update_listeners()
+
+    @callback
+    def _async_follow(self, schedule_id: str) -> None:
+        """Move the switch to the ID its schedule has now."""
+        unique_ids = self.coordinator.schedule_unique_ids
+        unique_ids.discard(str(self._attr_unique_id))
+        self._schedule_id = schedule_id
+        self._attr_unique_id = build_unique_id(
+            self._device_name, f"{self._key}_{schedule_id}"
+        )
+        unique_ids.add(self._attr_unique_id)
+        er.async_get(self.hass).async_update_entity(
+            self.entity_id, new_unique_id=self._attr_unique_id
+        )
 
     async def async_delete_schedule(self) -> None:
         """Delete the schedule from the Dolphin cloud."""
@@ -232,10 +285,11 @@ class DolphinScheduleSwitch(DolphinScheduleSwitchBase):
     _key = KEY_SCHEDULE
 
     @property
-    def _schedule(self) -> DolphinSchedule | None:
-        return self.coordinator.schedules.get(self._device_name, {}).get(
-            self._schedule_id
-        )
+    def _schedules(self) -> dict[str, DolphinSchedule]:
+        return self.coordinator.schedules.get(self._device_name, {})
+
+    def _active_command(self, active: bool) -> Awaitable[None]:
+        return self._app.set_schedule_active(self._schedule_id, active)
 
     def _display_name(self) -> str:
         schedule = self._schedule
@@ -260,12 +314,6 @@ class DolphinScheduleSwitch(DolphinScheduleSwitchBase):
             "label": schedule.label,
         }
 
-    async def _async_set_active(self, active: bool) -> None:
-        await self._async_send(
-            self._app.set_schedule_active(self._schedule_id, active), reauth=False
-        )
-        await self._async_done()
-
     async def async_update_schedule(
         self,
         *,
@@ -287,18 +335,16 @@ class DolphinScheduleSwitch(DolphinScheduleSwitchBase):
             raise ServiceValidationError(
                 translation_domain=DOMAIN, translation_key="schedule_target_required"
             )
-        await self._async_send(
-            app.save_schedule(
+        await self._async_edit(
+            lambda: app.save_schedule(
                 self._device_name,
                 time=_clock(time) if time is not None else schedule.time,
                 days=days if days is not None else list(schedule.days),
                 quantity=quantity,
                 label=label if label is not None else schedule.label,
                 schedule_id=self._schedule_id,
-            ),
-            reauth=False,
+            )
         )
-        await self._async_done()
 
     async def async_delete_schedule(self) -> None:
         """Delete the schedule from the Dolphin cloud."""
@@ -314,10 +360,11 @@ class DolphinFixedScheduleSwitch(DolphinScheduleSwitchBase):
     _key = KEY_FIXED_SCHEDULE
 
     @property
-    def _schedule(self) -> DolphinFixedSchedule | None:
-        return self.coordinator.fixed_schedules.get(self._device_name, {}).get(
-            self._schedule_id
-        )
+    def _schedules(self) -> dict[str, DolphinFixedSchedule]:
+        return self.coordinator.fixed_schedules.get(self._device_name, {})
+
+    def _active_command(self, active: bool) -> Awaitable[None]:
+        return self._app.set_fixed_schedule_active(self._schedule_id, active)
 
     def _display_name(self) -> str:
         schedule = self._schedule
@@ -342,13 +389,6 @@ class DolphinFixedScheduleSwitch(DolphinScheduleSwitchBase):
             "label": schedule.label,
         }
 
-    async def _async_set_active(self, active: bool) -> None:
-        await self._async_send(
-            self._app.set_fixed_schedule_active(self._schedule_id, active),
-            reauth=False,
-        )
-        await self._async_done()
-
     async def async_update_fixed_schedule(
         self,
         *,
@@ -371,8 +411,8 @@ class DolphinFixedScheduleSwitch(DolphinScheduleSwitchBase):
             raise ServiceValidationError(
                 translation_domain=DOMAIN, translation_key="schedule_target_required"
             )
-        await self._async_send(
-            app.save_fixed_schedule(
+        await self._async_edit(
+            lambda: app.save_fixed_schedule(
                 self._device_name,
                 begin_time=_clock(begin_time) if begin_time else schedule.begin_time,
                 end_time=_clock(end_time) if end_time else schedule.end_time,
@@ -388,10 +428,8 @@ class DolphinFixedScheduleSwitch(DolphinScheduleSwitchBase):
                 temperature_reduction=schedule.temperature_reduction,
                 max_showers=schedule.max_showers,
                 schedule_id=self._schedule_id,
-            ),
-            reauth=False,
+            )
         )
-        await self._async_done()
 
     async def async_delete_schedule(self) -> None:
         """Delete the schedule from the Dolphin cloud."""

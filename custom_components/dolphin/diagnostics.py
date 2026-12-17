@@ -21,6 +21,32 @@ _SENSITIVE_KEY = re.compile(
 )
 
 
+# Values that say how something is set, and nothing about its owner.
+_FLAG = re.compile(r"-?\d{1,3}(\.\d)?|on|off|true|false|enabled|disabled|yes|no", re.I)
+
+
+def _settings(value: Any) -> Any:
+    """Show which settings exist and how the switch-like ones are set.
+
+    The settings of a controller are not documented at all, so every value
+    that is not plainly a flag or a small number is removed.
+    """
+    if isinstance(value, dict):
+        return {
+            str(key): REDACTED
+            if _SENSITIVE_KEY.search(str(key)) and item not in (None, "")
+            else _settings(item)
+            for key, item in value.items()
+        }
+    if isinstance(value, list):
+        return [_settings(item) for item in value]
+    if value is None or isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float, str)) and _FLAG.fullmatch(str(value).strip()):
+        return value
+    return REDACTED
+
+
 def _redact(value: Any) -> Any:
     """Redact sensitive values in arbitrarily nested data."""
     if isinstance(value, dict):
@@ -54,6 +80,7 @@ async def async_get_config_entry_diagnostics(
                 "schedules": len(coordinator.schedules.get(name, {})),
                 "fixed_schedules": len(coordinator.fixed_schedules.get(name, {})),
                 "fixed_schedule_mode": coordinator.fixed_schedule_mode.get(name),
+                "raw_settings": _settings(coordinator.raw_settings.get(name)),
             }
         )
     return {

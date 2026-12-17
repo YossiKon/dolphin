@@ -563,6 +563,13 @@ def parse_fixed_schedule(data: Any) -> DolphinFixedSchedule | None:
     )
 
 
+def fixed_schedule_mode(settings: dict[str, Any]) -> bool | None:
+    """Read from the settings whether fixed temperature schedules run."""
+    if "isFixedTemperatureEnabled" not in settings:
+        return None
+    return _flag(settings["isFixedTemperatureEnabled"])
+
+
 class DolphinAppClient:
     """Manage schedules through the interface of the Dolphin mobile app.
 
@@ -666,14 +673,18 @@ class DolphinAppClient:
         items = await self._list("getFixedTemperatureTimers.php", device_name)
         return [s for s in map(parse_fixed_schedule, items) if s is not None]
 
-    async def get_fixed_schedule_mode(self, device_name: str) -> bool | None:
-        """Return whether the controller runs fixed temperature schedules."""
+    async def get_settings(self, device_name: str) -> dict[str, Any]:
+        """Return the settings of a controller, as the cloud sends them."""
         payload = await self._call(
             "getSettings.php", {"deviceName": device_name, "email": self._email}
         )
-        if not isinstance(payload, dict) or "isFixedTemperatureEnabled" not in payload:
-            return None
-        return _flag(payload["isFixedTemperatureEnabled"])
+        if not isinstance(payload, dict):
+            raise DolphinResponseError("getSettings.php did not return an object")
+        return payload
+
+    async def get_fixed_schedule_mode(self, device_name: str) -> bool | None:
+        """Return whether the controller runs fixed temperature schedules."""
+        return fixed_schedule_mode(await self.get_settings(device_name))
 
     async def set_fixed_schedule_mode(self, device_name: str, enabled: bool) -> None:
         """Switch between heating schedules and fixed temperature schedules."""
