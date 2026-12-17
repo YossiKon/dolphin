@@ -19,14 +19,21 @@ One device per Dolphin controller, named after its nickname in the Dolphin app.
 | *(device name)* | Climate | Water temperature, target temperature, on/off, and whether the element is heating or idle. |
 | Water temperature | Sensor | For graphs and long-term statistics. |
 | Showers available | Sensor | How many showers the current water temperature allows. The `shower_temperatures` attribute holds the controller's own table, which changes with the season. |
-| Time to target temperature | Sensor | Estimate in minutes. The heating rate is learned from your boiler and kept across restarts. |
-| Current | Sensor | Heating current. Controllers with an energy meter only. |
-| Power | Sensor | Current × mains voltage. Controllers with an energy meter only. |
-| Energy | Sensor | Running total in kWh, ready for the Energy dashboard. Controllers with an energy meter only. |
+| Time to target temperature | Sensor | Minutes left while heating. With Dolphin Plus this is the controller's own finish time (also in the `finish_time` attribute); otherwise it is estimated from a heating rate learned from your boiler. |
+| Current | Sensor | Heating current. Dolphin Plus only. |
+| Power | Sensor | Heating power as measured by the controller. Dolphin Plus only. |
+| Energy | Sensor | The controller's energy meter in kWh, ready for the Energy dashboard. Dolphin Plus only. |
 | 1 shower, 2 showers, … | Switch | Heats just enough water for that many showers. The `temperature` attribute is the water temperature it heats to. |
 | Fixed temperature | Switch | Keeps the water at the target temperature. |
 | Sabbath mode | Switch | |
 | Showers today | Sensor | Optional and experimental, see [Options](#options). |
+
+### Dolphin Plus
+
+Accounts with Dolphin Plus (a controller with an energy meter) get the Current,
+Power and Energy sensors and the controller's own finish time. They are detected
+automatically; nothing has to be configured. Without Dolphin Plus those sensors
+are simply not created and everything else works the same.
 
 ### Action: `dolphin.heat_for_showers`
 
@@ -81,7 +88,7 @@ app account.
 
 | Option | Default | Notes |
 | --- | --- | --- |
-| Mains voltage | 230 V | The controller measures current only. Power and energy are calculated with this voltage. |
+| Mains voltage | 230 V | Only used for controllers that report current but not power: power and energy are then calculated with this voltage. |
 | Update interval | 30 s | How often the Dolphin cloud is asked for new data. |
 | Showers today sensor | off | Counts today's showers. It uses the interface of the Dolphin mobile app instead of the Home Assistant one, so it may stop working when the app changes. If that interface refuses the login, the sensor turns itself off until the integration is reloaded. |
 
