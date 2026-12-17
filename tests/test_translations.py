@@ -63,3 +63,39 @@ async def test_hebrew_names_and_english_entity_ids(
     state = hass.states.get("sensor.boiler_showers_available")
     assert state.attributes["unit_of_measurement"] == "showers"
     assert "placeholder" not in caplog.text.lower()
+
+
+async def test_hebrew_names_of_the_new_entities(
+    hass: HomeAssistant,
+    cloud: FakeCloud,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    hass.config.language = "he"
+    config_entry = MockConfigEntry(
+        domain="dolphin",
+        version=2,
+        unique_id="user@example.com",
+        data={"email": "user@example.com", "password": "correct-password"},
+        options={"schedules": True},
+    )
+    config_entry.add_to_hass(hass)
+    await setup_entry(hass, config_entry)
+
+    names = {
+        item.entity_id: hass.states.get(item.entity_id).name
+        for item in er.async_entries_for_config_entry(
+            entity_registry, config_entry.entry_id
+        )
+    }
+    # Entity IDs stay English and readable, names are Hebrew.
+    assert names["binary_sensor.boiler_cloud_connection"] == "Boiler חיבור לענן"
+    assert names["switch.boiler_schedule_morning"] == "Boiler תזמון Morning"
+    assert names["switch.boiler_schedule_21_00"] == "Boiler תזמון 21:00"
+    assert (
+        names["switch.boiler_fixed_temperature_schedule_17_00_21_00"]
+        == "Boiler תזמון טמפרטורה קבועה 17:00-21:00"
+    )
+    assert (
+        names["switch.boiler_fixed_temperature_schedules"]
+        == "Boiler תזמוני טמפרטורה קבועה"
+    )

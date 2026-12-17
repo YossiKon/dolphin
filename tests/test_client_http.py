@@ -17,6 +17,7 @@ import pytest
 
 from custom_components.dolphin import api
 from custom_components.dolphin.api import (
+    DolphinAppClient,
     DolphinAuthError,
     DolphinClient,
     DolphinConnectionError,
@@ -49,12 +50,13 @@ async def server(
 ) -> AsyncGenerator[Server]:
     fake = Server()
     app = web.Application()
-    app.router.add_post("/{base:HA/V1|V2}/{name}.php", fake.handle)
+    app.router.add_post("/{base:HA/V1|V2|API}/{name}.php", fake.handle)
     test_server = TestServer(app)
     await test_server.start_server()
     root = f"http://127.0.0.1:{test_server.port}"
     monkeypatch.setattr(api, "BASE_URL", f"{root}/HA/V1")
     monkeypatch.setattr(api, "APP_BASE_URL", f"{root}/V2")
+    monkeypatch.setattr(api, "NATIVE_BASE_URL", f"{root}/API")
     yield fake
     await test_server.close()
 
@@ -172,3 +174,121 @@ async def test_errors_never_contain_credentials(
         await client.get_devices()
     assert "the-key" not in str(err.value)
     assert "pass word" not in str(err.value)
+
+
+@pytest.fixture
+async def app_client(server: Server) -> AsyncGenerator[DolphinAppClient]:
+    async with aiohttp.ClientSession() as session:
+        yield DolphinAppClient(session, "user@example.com", "pass word&=é")
+
+
+async def test_schedules_on_the_wire(
+    server: Server, app_client: DolphinAppClient
+) -> None:
+    done = {"Success": "done"}
+    server.answers.update(
+        login={"sessionToken": " token-1 "},
+        getTimers=[{"ID": "1", "time": "06:30:00", "isActive": "1"}, "junk"],
+        getFixedTemperatureTimers=[],
+        getSettings={"isFixedTemperatureEnabled": "1"},
+        setTimer=done,
+        enableFixedTemperatureTimer=done,
+        deleteTimer={"success": "DONE"},
+    )
+    assert [s.id for s in await app_client.get_schedules("D1")] == ["1"]
+    assert await app_client.get_fixed_schedules("D1") == []
+    assert await app_client.get_fixed_schedule_mode("D1") is True
+    await app_client.save_schedule(
+        "D1", time="7:05", days=["tue", "Sun"], quantity=2, label=" בוקר "
+    )
+    await app_client.set_fixed_schedule_active("31", True)
+    await app_client.delete_schedule("1")
+
+    assert [path for path, _, _ in server.requests] == [
+        "/API/login.php",
+        "/API/getTimers.php",
+        "/API/getFixedTemperatureTimers.php",
+        "/API/getSettings.php",
+        "/API/setTimer.php",
+        "/API/enableFixedTemperatureTimer.php",
+        "/API/deleteTimer.php",
+    ]
+    assert {kind for _, kind, _ in server.requests} == {
+        "application/x-www-form-urlencoded"
+    }
+    assert server.requests[0][2] == {
+        "email": "user@example.com",
+        "password": "pass word&=é",
+        "language": "english",
+        "platform": "ios",
+    }
+    assert server.requests[1][2] == {"deviceName": "D1", "accessToken": "token-1"}
+    assert server.requests[3][2] == {
+        "deviceName": "D1",
+        "email": "user@example.com",
+        "accessToken": "token-1",
+    }
+    assert server.requests[4][2] == {
+        "deviceName": "D1",
+        "email": "user@example.com",
+        "day": "Sun,Tue",
+        "isOnce": "0",
+        "label": "בוקר",
+        "quantity": "2",
+        "time": "07:05:00",
+        "accessToken": "token-1",
+    }
+    assert server.requests[5][2] == {
+        "ID": "31",
+        "appVersion": "3.6",
+        "accessToken": "token-1",
+    }
+    assert server.requests[6][2] == {"ID": "1", "accessToken": "token-1"}
+
+
+@pytest.mark.parametrize(
+    ("answer", "error"),
+    [
+        ({"Error": "Authentication failure"}, DolphinAuthError),
+        ({"sessionToken": ""}, DolphinAuthError),
+        ({"sessionToken": 5}, DolphinAuthError),
+        (["sessionToken"], DolphinAuthError),
+        (401, DolphinAuthError),
+        (500, DolphinResponseError),
+        ("<html>", DolphinResponseError),
+    ],
+)
+async def test_app_login_failures(
+    server: Server, app_client: DolphinAppClient, answer: Any, error: type[Exception]
+) -> None:
+    server.answers["login"] = answer
+    with pytest.raises(error):
+        await app_client.get_schedules("D1")
+    # One attempt, never a loop of logins.
+    assert [path for path, _, _ in server.requests] == ["/API/login.php"]
+
+
+@pytest.mark.parametrize(
+    ("answer", "error"),
+    [
+        ({"Error": "cell_timeout"}, api.DolphinOfflineError),
+        ({"error": "No such timer"}, DolphinResponseError),
+        ({"Success": "failed"}, DolphinResponseError),
+        ({}, DolphinResponseError),
+        ([], DolphinResponseError),
+        ("done", DolphinResponseError),
+    ],
+)
+async def test_app_command_must_be_confirmed(
+    server: Server, app_client: DolphinAppClient, answer: Any, error: type[Exception]
+) -> None:
+    server.answers.update(login={"sessionToken": "t"}, disableTimer=answer)
+    with pytest.raises(error):
+        await app_client.set_schedule_active("1", False)
+
+
+async def test_app_settings_without_the_mode(
+    server: Server, app_client: DolphinAppClient
+) -> None:
+    server.answers.update(login={"sessionToken": "t"}, getSettings={"other": 1})
+    assert await app_client.get_fixed_schedule_mode("D1") is None

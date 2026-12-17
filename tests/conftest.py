@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Generator
 from datetime import timedelta
+import json
 import re
 from typing import Any
 
@@ -28,6 +29,7 @@ EMAIL = "user@example.com"
 PASSWORD = "correct-password"
 DEVICE = "AABBCC112233"
 SLUG = "aabbcc112233"
+DEVICE_2 = "DDEEFF445566"
 
 
 class FakeCloud:
@@ -56,6 +58,50 @@ class FakeCloud:
             "fixedTemperature": "OFF",
         }
         self.showers_today: Any = 3
+        # The interface of the mobile app, used for schedules.
+        self.session_token = "session-1"
+        self.native_logins = 0
+        self.native_login_refused = False
+        self.timers: list[dict[str, Any]] = [
+            {
+                "ID": "11",
+                "isActive": "1",
+                "time": "06:30:00",
+                "day": "Sun,Tue,Thu",
+                "isOnce": "0",
+                "quantity": "2",
+                "label": "Morning",
+            },
+            {
+                "ID": "12",
+                "isActive": "0",
+                "time": "21:00:00",
+                "day": "",
+                "isOnce": "1",
+                "quantity": "55",
+                "label": "",
+            },
+        ]
+        self.fixed_timers: list[dict[str, Any]] = [
+            {
+                "ID": "31",
+                "isActive": "1",
+                "beginTime": "17:00",
+                "endTime": "21:00",
+                "day": "Fri",
+                "isOnce": "0",
+                "isTargetOnStart": "1",
+                "triggerThreshold": "5",
+                "temperature": "45",
+                "isTemperatureReduction": "1",
+                "maxShowers": "3",
+                "label": "",
+            }
+        ]
+        self.settings: Any = {"isFixedTemperatureEnabled": "0"}
+        self._next_id = 100
+        # deviceName -> text to answer getMainScreenData with
+        self.device_failures: dict[str, str] = {}
         self.calls: list[tuple[str, dict[str, Any]]] = []
         self.logins = 0
         self.app_logins = 0
@@ -64,7 +110,16 @@ class FakeCloud:
 
     def commands(self) -> list[tuple[str, dict[str, Any]]]:
         """Return the calls that change something."""
-        ignored = ("getAPIkey", "getDevices", "getMainScreenData", "isEnergyMeter")
+        ignored = (
+            "getAPIkey",
+            "getDevices",
+            "getMainScreenData",
+            "isEnergyMeter",
+            "login",
+            "getTimers",
+            "getFixedTemperatureTimers",
+            "getSettings",
+        )
         return [call for call in self.calls if call[0] not in ignored]
 
     @staticmethod
@@ -78,7 +133,9 @@ class FakeCloud:
     ) -> AiohttpClientMockResponse:
         """Answer a request."""
         fields = self._fields(data)
-        version, endpoint = re.fullmatch(r"/(HA/V1|V2)/(\w+)\.php", url.path).groups()
+        version, endpoint = re.fullmatch(
+            r"/(HA/V1|V2|API)/(\w+)\.php", url.path
+        ).groups()
         self.calls.append((endpoint, fields))
 
         failure = self.failures.get(endpoint) or self.failures.get("*")
@@ -90,6 +147,10 @@ class FakeCloud:
         if version == "V2":
             return AiohttpClientMockResponse(
                 method, url, json=self._app(endpoint, fields)
+            )
+        if version == "API":
+            return AiohttpClientMockResponse(
+                method, url, json=self._native(endpoint, fields)
             )
 
         if endpoint == "getAPIkey":
@@ -108,8 +169,10 @@ class FakeCloud:
     def _api(self, endpoint: str, fields: dict[str, Any]) -> Any:
         if endpoint == "getDevices":
             return self.devices
-        assert fields["deviceName"] == DEVICE
+        assert fields["deviceName"] in [d["deviceName"] for d in self.devices]
         if endpoint == "getMainScreenData":
+            if (failure := self.device_failures.get(fields["deviceName"])) is not None:
+                return json.loads(failure)
             return self.state
         if endpoint == "isEnergyMeter":
             return {"isEnergyMeter": self.energy_meter}
@@ -130,6 +193,57 @@ class FakeCloud:
         else:
             raise AssertionError(f"Unexpected endpoint {endpoint}")
         return {"Status": "OK"}
+
+    def _native(self, endpoint: str, fields: dict[str, Any]) -> Any:  # noqa: PLR0911
+        """Answer a request to the interface of the mobile app."""
+        if endpoint == "login":
+            self.native_logins += 1
+            if self.native_login_refused or fields.get("password") != self.password:
+                return {"Error": "Authentication failure"}
+            assert fields["email"] == EMAIL
+            return {"sessionToken": self.session_token}
+        if fields.get("accessToken") != self.session_token:
+            return {"Error": "Session expired"}
+        if endpoint == "getTimers":
+            return self.timers
+        if endpoint == "getFixedTemperatureTimers":
+            return self.fixed_timers
+        if endpoint == "getSettings":
+            return self.settings
+        if endpoint in ("enableFixedTemperature", "disableFixedTemperature"):
+            self.settings = {
+                "isFixedTemperatureEnabled": "1" if endpoint.startswith("en") else "0"
+            }
+            return {"Success": "done"}
+
+        fixed = "FixedTemperature" in endpoint
+        timers = self.fixed_timers if fixed else self.timers
+        action = endpoint.replace("FixedTemperature", "")
+        if action == "setTimer":
+            self._next_id += 1
+            timers.append({**self._timer(fields), "ID": str(self._next_id)})
+            return {"Success": "done"}
+        timer = next((t for t in timers if t["ID"] == fields.get("ID")), None)
+        if timer is None:
+            return {"Error": "No such timer"}
+        if action in ("enableTimer", "disableTimer"):
+            timer["isActive"] = "1" if action == "enableTimer" else "0"
+        elif action == "deleteTimer":
+            timers.remove(timer)
+        elif action == "editTimer":
+            timer.update(self._timer(fields))
+        else:
+            raise AssertionError(f"Unexpected endpoint {endpoint}")
+        return {"Success": "done"}
+
+    @staticmethod
+    def _timer(fields: dict[str, Any]) -> dict[str, Any]:
+        timer = {
+            key: value
+            for key, value in fields.items()
+            if key not in ("accessToken", "deviceName", "email", "appVersion", "ID")
+        }
+        return {"isActive": "1", "label": "", **timer}
 
     def _app(self, endpoint: str, fields: dict[str, Any]) -> Any:
         if endpoint == "getSecretKey":

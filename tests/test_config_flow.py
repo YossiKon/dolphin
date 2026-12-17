@@ -149,6 +149,7 @@ async def test_options_flow_reloads(
         CONF_VOLTAGE: 220,
         CONF_SCAN_INTERVAL: 60,
         CONF_SHOWERS_TODAY: True,
+        "schedules": False,
     }
     # The entry was reloaded with the new options.
     assert entry.runtime_data.update_interval.total_seconds() == 60

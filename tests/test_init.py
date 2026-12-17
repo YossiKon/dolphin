@@ -37,6 +37,7 @@ async def test_setup_creates_generic_entities(
         for item in er.async_entries_for_config_entry(entity_registry, entry.entry_id)
     }
     assert entities == {
+        "binary_sensor.boiler_cloud_connection": f"{SLUG}_cloud_connection",
         "climate.boiler": f"{SLUG}_climate",
         "sensor.boiler_water_temperature": f"{SLUG}_water_temperature",
         "sensor.boiler_showers_available": f"{SLUG}_showers_available",

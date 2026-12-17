@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 import aiohttp
@@ -262,9 +263,16 @@ async def test_command_errors_are_reported(
     assert err.value.translation_key == "command_failed"
     assert hass.states.get(ENTITY).state == "off"
 
-    cloud.failures["turnOnManually"] = '{"Error": "device offline"}'
-    with pytest.raises(HomeAssistantError, match="device offline"):
+    cloud.failures["turnOnManually"] = '{"Error": "bad request"}'
+    with pytest.raises(HomeAssistantError, match="bad request"):
         await _call(hass, "set_temperature", temperature=50)
+
+    # The cloud is up, the controller behind it is not.
+    for error in ("cell_timeout", "wifi_timeout"):
+        cloud.failures["turnOnManually"] = json.dumps({"Error": error})
+        with pytest.raises(HomeAssistantError) as err:
+            await _call(hass, "set_temperature", temperature=50)
+        assert err.value.translation_key == "controller_offline"
 
 
 async def test_refused_api_key_logs_in_again(
