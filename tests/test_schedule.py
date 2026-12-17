@@ -284,9 +284,14 @@ async def test_update_schedule_keeps_what_is_left_out(
     assert fields["label"] == "Morning"
     assert hass.states.get(MORNING).attributes["time"] == "06:45"
 
+    # The cloud gave the schedule a new ID; the switch moved along with it.
+    assert hass.states.get(MORNING).attributes["schedule_id"] == "101"
+    assert hass.states.get(MORNING).state == "on"
+
     # Showers can become a temperature, days can be emptied.
     await _call(hass, "update_schedule", MORNING, temperature=48, days=[])
     fields = cloud.commands()[-1][1]
+    assert fields["ID"] == "101"
     assert fields["quantity"] == "48"
     assert fields["day"] == ""
     assert fields["isOnce"] == "1"
@@ -295,10 +300,81 @@ async def test_update_schedule_keeps_what_is_left_out(
     assert state.attributes["showers"] is None
     assert state.attributes["once"] is True
 
-    # A new label renames the switch, its entity ID and unique ID stay.
+    # A new label renames the switch; its entity ID stays, so automations
+    # and dashboards that use it keep working.
     await _call(hass, "update_schedule", MORNING, label="Early")
     assert hass.states.get(MORNING).name == "Boiler Schedule Early"
-    assert entity_registry.async_get(MORNING).unique_id == f"{SLUG}_schedule_11"
+    assert entity_registry.async_get(MORNING).unique_id == f"{SLUG}_schedule_103"
+    assert set(_schedule_ids(entity_registry, entry)) == {MORNING, EVENING, FIXED, MODE}
+    assert hass.states.get(EVENING).state == "off"
+
+
+async def test_update_keeps_a_disabled_schedule_disabled(
+    hass: HomeAssistant,
+    cloud: FakeCloud,
+    entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    freezer: Any,
+) -> None:
+    """The cloud enables every schedule it replaces."""
+    await setup_entry(hass, entry)
+    assert hass.states.get(EVENING).state == "off"
+
+    await _call(hass, "update_schedule", EVENING, time="22:00")
+    names = [name for name, _ in cloud.commands()]
+    assert names == ["editTimer", "disableTimer"]
+    assert cloud.commands()[-1][1]["ID"] == "101"
+    state = hass.states.get(EVENING)
+    assert state.state == "off"
+    assert state.attributes["time"] == "22:00"
+    assert state.attributes["schedule_id"] == "101"
+    assert cloud.timers[1]["isActive"] == "0"
+
+    # An enabled schedule needs no second command.
+    await _call(hass, "update_schedule", MORNING, time="06:45")
+    assert [name for name, _ in cloud.commands()][2:] == ["editTimer"]
+    assert hass.states.get(MORNING).state == "on"
+
+    # The same for fixed temperature schedules.
+    await _call(hass, "turn_off", FIXED)
+    await _call(hass, "update_fixed_schedule", FIXED, temperature=44)
+    assert [name for name, _ in cloud.commands()][-2:] == [
+        "editFixedTemperatureTimer",
+        "disableFixedTemperatureTimer",
+    ]
+    assert hass.states.get(FIXED).state == "off"
+    assert hass.states.get(FIXED).attributes["temperature"] == 44
+
+    # Nothing is duplicated or lost by the regular reads that follow.
+    await advance(hass, freezer, 300)
+    assert set(_schedule_ids(entity_registry, entry)) == {MORNING, EVENING, FIXED, MODE}
+    assert hass.states.get(EVENING).state == "off"
+
+
+async def test_update_when_the_cloud_keeps_the_id(
+    hass: HomeAssistant,
+    cloud: FakeCloud,
+    entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    cloud.edit_replaces = False
+    await setup_entry(hass, entry)
+    await _call(hass, "update_schedule", EVENING, time="22:00")
+    assert [name for name, _ in cloud.commands()] == ["editTimer"]
+    state = hass.states.get(EVENING)
+    assert (state.state, state.attributes["time"]) == ("off", "22:00")
+    assert entity_registry.async_get(EVENING).unique_id == f"{SLUG}_schedule_12"
+
+
+async def test_update_that_cannot_be_read_back_says_so(
+    hass: HomeAssistant, cloud: FakeCloud, entry: MockConfigEntry
+) -> None:
+    await setup_entry(hass, entry)
+    cloud.failures["getTimers"] = aiohttp.ClientConnectionError()
+    with pytest.raises(HomeAssistantError) as err:
+        await _call(hass, "update_schedule", EVENING, time="22:00")
+    assert err.value.translation_key == "schedule_not_confirmed"
+    assert cloud.commands()[-1][0] == "editTimer"
 
 
 async def test_fixed_schedules(
@@ -534,3 +610,12 @@ async def test_diagnostics_count_schedules_without_their_labels(
     assert device["fixed_schedule_mode"] is False
     assert "Morning" not in str(diagnostics)
     assert "session-1" not in str(diagnostics)
+    # Settings: flags and small numbers show, everything else is removed.
+    assert device["raw_settings"] == {
+        "isFixedTemperatureEnabled": "0",
+        "vacationMode": "OFF",
+        "maxTemperature": 71,
+        "ownerPhone": "**REDACTED**",
+        "installer": "**REDACTED**",
+        "wifi": {"ssid": "**REDACTED**", "rssi": -61, "firmware": "**REDACTED**"},
+    }

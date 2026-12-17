@@ -98,8 +98,17 @@ class FakeCloud:
                 "label": "",
             }
         ]
-        self.settings: Any = {"isFixedTemperatureEnabled": "0"}
+        self.settings: Any = {
+            "isFixedTemperatureEnabled": "0",
+            "vacationMode": "OFF",
+            "maxTemperature": 71,
+            "ownerPhone": "0501234567",
+            "installer": "Someone Private",
+            "wifi": {"ssid": "HomeNet", "rssi": -61, "firmware": "4.12.7"},
+        }
         self._next_id = 100
+        # The real cloud replaces an edited schedule: new ID, enabled again.
+        self.edit_replaces = True
         # deviceName -> text to answer getMainScreenData with
         self.device_failures: dict[str, str] = {}
         self.calls: list[tuple[str, dict[str, Any]]] = []
@@ -212,7 +221,8 @@ class FakeCloud:
             return self.settings
         if endpoint in ("enableFixedTemperature", "disableFixedTemperature"):
             self.settings = {
-                "isFixedTemperatureEnabled": "1" if endpoint.startswith("en") else "0"
+                **self.settings,
+                "isFixedTemperatureEnabled": "1" if endpoint.startswith("en") else "0",
             }
             return {"Success": "done"}
 
@@ -231,7 +241,12 @@ class FakeCloud:
         elif action == "deleteTimer":
             timers.remove(timer)
         elif action == "editTimer":
-            timer.update(self._timer(fields))
+            if self.edit_replaces:
+                self._next_id += 1
+                timer.clear()
+                timer.update({**self._timer(fields), "ID": str(self._next_id)})
+            else:
+                timer.update({**self._timer(fields), "isActive": timer["isActive"]})
         else:
             raise AssertionError(f"Unexpected endpoint {endpoint}")
         return {"Success": "done"}
