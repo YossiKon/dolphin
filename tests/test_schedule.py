@@ -613,9 +613,59 @@ async def test_diagnostics_count_schedules_without_their_labels(
     # Settings: flags and small numbers show, everything else is removed.
     assert device["raw_settings"] == {
         "isFixedTemperatureEnabled": "0",
+        "isShabbatEnabled": "0",
         "vacationMode": "OFF",
         "maxTemperature": 71,
         "ownerPhone": "**REDACTED**",
         "installer": "**REDACTED**",
         "wifi": {"ssid": "**REDACTED**", "rssi": -61, "firmware": "**REDACTED**"},
     }
+
+
+SABBATH = "switch.boiler_sabbath_mode"
+
+
+async def test_sabbath_mode_comes_from_the_settings_when_the_state_lacks_it(
+    hass: HomeAssistant, cloud: FakeCloud, entry: MockConfigEntry, freezer: Any
+) -> None:
+    """Some controllers never say in their state whether Sabbath mode is on."""
+    del cloud.state["Shabbat"]
+    cloud.settings["isShabbatEnabled"] = "1"
+    await setup_entry(hass, entry)
+    # Known right after start, not only after the next poll.
+    assert hass.states.get(SABBATH).state == "on"
+
+    # Switched off from Home Assistant: it stays off through the next polls,
+    # although the settings are only read again minutes later.
+    await _call(hass, "turn_off", SABBATH)
+    assert cloud.commands()[-1][0] == "disableShabbat"
+    assert hass.states.get(SABBATH).state == "off"
+    for _ in range(3):
+        await advance(hass, freezer, 30)
+        assert hass.states.get(SABBATH).state == "off"
+
+    # Switched on in the Dolphin app: Home Assistant follows within 5 minutes.
+    cloud.settings["isShabbatEnabled"] = "1"
+    await advance(hass, freezer, 300)
+    assert hass.states.get(SABBATH).state == "on"
+    with pytest.raises(ServiceValidationError) as err:
+        await hass.services.async_call(
+            "climate",
+            "set_temperature",
+            {"entity_id": "climate.boiler", "temperature": 50},
+            blocking=True,
+        )
+    assert err.value.translation_key == "sabbath_mode_active"
+
+
+async def test_a_state_that_reports_sabbath_mode_wins_over_the_settings(
+    hass: HomeAssistant, cloud: FakeCloud, entry: MockConfigEntry, freezer: Any
+) -> None:
+    cloud.state["Shabbat"] = "ON"
+    cloud.settings["isShabbatEnabled"] = "0"
+    await setup_entry(hass, entry)
+    assert hass.states.get(SABBATH).state == "on"
+    cloud.state["Shabbat"] = "OFF"
+    cloud.settings["isShabbatEnabled"] = "1"
+    await advance(hass, freezer, 300)
+    assert hass.states.get(SABBATH).state == "off"

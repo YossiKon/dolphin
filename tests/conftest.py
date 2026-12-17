@@ -100,6 +100,7 @@ class FakeCloud:
         ]
         self.settings: Any = {
             "isFixedTemperatureEnabled": "0",
+            "isShabbatEnabled": "0",
             "vacationMode": "OFF",
             "maxTemperature": 71,
             "ownerPhone": "0501234567",
@@ -189,10 +190,12 @@ class FakeCloud:
             self.state.update(Power="ON", targetTemperature=int(fields["temperature"]))
         elif endpoint == "turnOffManually":
             self.state.update(Power="OFF")
-        elif endpoint == "enableShabbat":
-            self.state.update(Shabbat="ON")
-        elif endpoint == "disableShabbat":
-            self.state.update(Shabbat="OFF")
+        elif endpoint in ("enableShabbat", "disableShabbat"):
+            enabled = endpoint == "enableShabbat"
+            self.settings["isShabbatEnabled"] = "1" if enabled else "0"
+            # Not every controller reports Sabbath mode in its state.
+            if "Shabbat" in self.state:
+                self.state.update(Shabbat="ON" if enabled else "OFF")
         elif endpoint == "setFixedTemperature":
             self.state.update(
                 fixedTemperature="ON", targetTemperature=int(fields["temperature"])
