@@ -81,6 +81,7 @@ async def async_get_config_entry_diagnostics(
                 "fixed_schedules": len(coordinator.fixed_schedules.get(name, {})),
                 "fixed_schedule_mode": coordinator.fixed_schedule_mode.get(name),
                 "raw_settings": _settings(coordinator.raw_settings.get(name)),
+                "sabbath_setting": coordinator.sabbath_setting.get(name),
             }
         )
     return {

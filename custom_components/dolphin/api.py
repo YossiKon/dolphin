@@ -570,6 +570,21 @@ def fixed_schedule_mode(settings: dict[str, Any]) -> bool | None:
     return _flag(settings["isFixedTemperatureEnabled"])
 
 
+def sabbath_setting(settings: dict[str, Any]) -> bool | None:
+    """Read from the settings whether Sabbath mode is on."""
+    if "isShabbatEnabled" not in settings:
+        return None
+    return _flag(settings["isShabbatEnabled"])
+
+
+def reports_sabbath(state: Any) -> bool:
+    """Return whether a getMainScreenData response says if Sabbath mode is on.
+
+    Not every controller does: some leave the field out in either mode.
+    """
+    return isinstance(state, dict) and _to_bool(state.get("Shabbat")) is not None
+
+
 class DolphinAppClient:
     """Manage schedules through the interface of the Dolphin mobile app.
 

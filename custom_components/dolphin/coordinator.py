@@ -30,6 +30,8 @@ from .api import (
     DolphinState,
     fixed_schedule_mode,
     parse_state,
+    reports_sabbath,
+    sabbath_setting,
 )
 from .const import (
     CONF_SCAN_INTERVAL,
@@ -106,6 +108,9 @@ class DolphinCoordinator(DataUpdateCoordinator[dict[str, DolphinState]]):
         self.fixed_schedules: dict[str, dict[str, DolphinFixedSchedule]] = {}
         self.fixed_schedule_mode: dict[str, bool] = {}
         self.raw_settings: dict[str, Any] = {}
+        # Sabbath mode as the settings give it, for controllers whose state
+        # does not say. Only known while schedules are turned on.
+        self.sabbath_setting: dict[str, bool] = {}
         # Controllers whose schedules were read successfully the last time.
         self.schedules_synced: set[str] = set()
         # Unique IDs of the schedules that have a switch.
@@ -221,7 +226,19 @@ class DolphinCoordinator(DataUpdateCoordinator[dict[str, DolphinState]]):
         await self._async_update_showers_today(now)
         async with self.schedule_lock:
             await self._async_update_schedules(now)
-        return data
+        return {
+            name: self._with_sabbath_setting(name, state)
+            for name, state in data.items()
+        }
+
+    def _with_sabbath_setting(self, name: str, state: DolphinState) -> DolphinState:
+        """Take Sabbath mode from the settings when the state does not report it."""
+        setting = self.sabbath_setting.get(name)
+        if setting is None or setting == state.sabbath:
+            return state
+        if reports_sabbath(self.raw.get(name)):
+            return state
+        return replace(state, sabbath=setting)
 
     def _with_temperature_grace(
         self, name: str, state: DolphinState, now: datetime
@@ -313,6 +330,8 @@ class DolphinCoordinator(DataUpdateCoordinator[dict[str, DolphinState]]):
             self.raw_settings[name] = settings
             if (mode := fixed_schedule_mode(settings)) is not None:
                 self.fixed_schedule_mode[name] = mode
+            if (sabbath := sabbath_setting(settings)) is not None:
+                self.sabbath_setting[name] = sabbath
             self.schedules_synced.add(name)
 
     async def async_fetch_schedules(self, device_name: str) -> bool:
@@ -331,6 +350,9 @@ class DolphinCoordinator(DataUpdateCoordinator[dict[str, DolphinState]]):
 
     def async_set_state(self, device_name: str, **changes: Any) -> None:
         """Apply an optimistic change after a successful command."""
+        if "sabbath" in changes and device_name in self.sabbath_setting:
+            # Home Assistant just set it; the settings are read again later.
+            self.sabbath_setting[device_name] = changes["sabbath"]
         if not self.data or device_name not in self.data:
             return
         self.async_set_updated_data(
