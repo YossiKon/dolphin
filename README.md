@@ -94,6 +94,14 @@ disabled is disabled again right after the change.
 `dolphin.create_fixed_schedule` and `dolphin.update_fixed_schedule` take
 `begin_time`, `end_time`, `temperature`, `days`, `trigger_threshold`, `preheat`
 and `label`. `dolphin.delete_schedule` deletes either kind.
+The cloud may store another temperature than the one it was given (on the
+author's controller 20 °C became 41 °C). The switch always shows what the cloud
+stored.
+
+With schedules turned on, the Sabbath mode switch also follows the Dolphin app:
+a change made there shows in Home Assistant within five minutes. Without it,
+controllers that do not report Sabbath mode in their state show what Home
+Assistant last set.
 
 Schedules are not part of the interface Dolphin offers to Home Assistant. They
 use the interface of the Dolphin mobile app, which is undocumented and may
